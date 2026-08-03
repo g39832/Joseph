@@ -32,25 +32,26 @@ Run with:
 """
 
 import logging
+import shutil
+import sqlite3
+import threading
 import time
 from datetime import datetime
+from pathlib import Path
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from configs.settings import settings
-from hyper.bootstrap import (
-    enhance_response,
-    finalize_hyper_turn,
-    get_context_enhancement,
-    get_hyper_dashboard_data,
-    prepare_hyper_turn,
-)
+# Hyper layer removed — consolidated into Executive System
 
 logger = logging.getLogger(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+WEB_HUD_DIR = BASE_DIR / "web_hud"
 
 # ------------------------------------------------------------------ #
 # App instance
@@ -85,7 +86,11 @@ _state = {
     "scheduler": None,
     "google": None,
     "tool_dispatcher": None,
-    "hyper": None,
+    "executive": None,
+    "jarvis_voice": None,
+    "router": None,
+    "multi_model_router": None,
+    "backup": None,
     "started_at": datetime.now().isoformat(),
 }
 
@@ -94,6 +99,70 @@ def inject_services(**kwargs) -> None:
     """Inject services into the API state. Called from main.py."""
     _state.update(kwargs)
     logger.info(f"API services injected: {list(kwargs.keys())}")
+
+
+_bootstrap_lock = threading.Lock()
+
+
+def _ensure_core_services() -> bool:
+    """Lazily bootstrap core services when the server runs standalone.
+
+    When the desktop app starts the server it calls inject_services() with
+    live objects. But running `python -m uvicorn api.server:app` directly
+    (e.g. for the web HUD) means nothing was injected, so /chat returned
+    "LLM not available" and the HUD chat showed no response. Now we create
+    our own LLM, memory, personality, router, and backup system on first use.
+    Thread-safe: only boots once regardless of concurrent requests.
+    """
+    if _state.get("llm") is not None:
+        return True
+    with _bootstrap_lock:
+        if _state.get("llm") is not None:
+            return True
+        try:
+            from brain.llm_interface import LLMInterface
+            from memory.memory_manager import MemoryManager
+            from brain.personality import PersonalityEngine
+            from brain.orchestrator import create_router
+            from brain.multi_model import MultiModelRouter
+            from brain.data_backup import DataBackup
+
+            settings.ensure_directories()
+
+            llm = LLMInterface()
+            memory = MemoryManager()
+            personality = PersonalityEngine()
+            router = create_router(llm=llm, memory=memory)
+            multi_model_router = MultiModelRouter(llm_interface=llm)
+
+            backup = None
+            if settings.BACKUP_ENABLED:
+                backup = DataBackup()
+                try:
+                    backup.pre_start_check()
+                except Exception as e:
+                    logger.warning(f"Backup pre-start check failed: {e}")
+                try:
+                    backup.start_scheduler(
+                        interval_hours=settings.BACKUP_INTERVAL_HOURS,
+                        keep=settings.BACKUP_KEEP,
+                    )
+                except Exception as e:
+                    logger.warning(f"Backup scheduler failed to start: {e}")
+
+            _state.update(
+                llm=llm,
+                memory=memory,
+                personality=personality,
+                router=router,
+                multi_model_router=multi_model_router,
+                backup=backup,
+            )
+            logger.info("Standalone bootstrap: core services initialized")
+            return True
+        except Exception as e:
+            logger.error(f"Standalone bootstrap failed: {e}")
+            return False
 
 
 # ------------------------------------------------------------------ #
@@ -144,14 +213,138 @@ class ReminderRequest(BaseModel):
 # Health & Status
 # ------------------------------------------------------------------ #
 
+@app.get("/")
+async def root():
+    """Redirect root to the JARVIS HUD."""
+    return FileResponse(WEB_HUD_DIR / "index.html") if (WEB_HUD_DIR / "index.html").exists() else {"status": "ok", "hud": "/hud"}
+
+
+@app.get("/hud")
+async def hud():
+    """Serve the JARVIS-style command HUD."""
+    if not (WEB_HUD_DIR / "index.html").exists():
+        raise HTTPException(status_code=404, detail="HUD not found")
+    return FileResponse(WEB_HUD_DIR / "index.html")
+
+
+@app.get("/voice/status")
+async def voice_status():
+    """Return JARVIS voice-loop status."""
+    _ensure_core_services()
+    if _state.get("jarvis_voice"):
+        return _state["jarvis_voice"].get_status()
+    return {"active": False, "message": "Voice loop not started"}
+
+
+@app.get("/ambient")
+async def ambient():
+    """Return the current ambient-awareness context."""
+    try:
+        from brain.ambient_context import get_ambient_context
+        return {"ambient": get_ambient_context()}
+    except Exception as e:
+        return {"ambient": "", "error": str(e)}
+
+
 @app.get("/health")
 async def health_check():
-    """Basic health check."""
+    """
+    Production health check — verifies every critical subsystem:
+      - Ollama reachable + configured model present
+      - Memory DB integrity (sqlite integrity_check)
+      - Disk space headroom
+      - Voice stack availability
+      - Backup status
+    Returns overall status: ok / degraded / critical.
+    """
+    checks = []
+    issues = []
+    critical = []
+
+    # 0. Ensure services exist (standalone bootstrap)
+    _ensure_core_services()
+
+    # 1. Ollama / LLM
+    llm = _state.get("llm")
+    llm_ok = False
+    model_ok = False
+    if llm:
+        try:
+            llm_ok = bool(llm.health_check())
+        except Exception:
+            llm_ok = False
+    checks.append({"name": "ollama", "ok": llm_ok, "detail": f"{settings.OLLAMA_MODEL}" if llm_ok else "unreachable"})
+    if not llm_ok:
+        critical.append("ollama")
+
+    # 2. Memory DB integrity
+    db_ok = True
+    db_problems = []
+    try:
+        db_path = settings.MEMORY_DB_PATH
+        if db_path.exists():
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            try:
+                row = conn.execute("PRAGMA integrity_check").fetchone()
+                db_ok = bool(row and row[0] == "ok")
+                if not db_ok:
+                    db_problems.append("memory.db integrity_check failed")
+            finally:
+                conn.close()
+    except Exception as e:
+        db_ok = False
+        db_problems.append(str(e))
+    checks.append({"name": "memory_db", "ok": db_ok, "detail": "; ".join(db_problems) if db_problems else "integrity ok"})
+    if not db_ok:
+        issues.append("memory_db")
+
+    # 3. Disk space
+    disk_ok = True
+    try:
+        usage = shutil.disk_usage(settings.BASE_DIR)
+        free_gb = usage.free / (1024 ** 3)
+        disk_ok = free_gb > 5.0
+    except Exception:
+        free_gb = 0.0
+    checks.append({"name": "disk", "ok": disk_ok, "detail": f"{free_gb:.1f} GB free"})
+    if not disk_ok:
+        issues.append("disk")
+
+    # 4. Voice stack
+    voice = _state.get("jarvis_voice")
+    voice_ok = bool(voice) and bool(getattr(voice, "is_active", False))
+    checks.append({"name": "voice", "ok": voice_ok, "detail": "active" if voice_ok else ("installed, standby" if voice else "not started")})
+
+    # 5. Backup status
+    backup = _state.get("backup")
+    backup_ok = True
+    backup_detail = "not enabled"
+    if backup:
+        try:
+            status = backup.get_status()
+            backup_ok = status.get("last_backup_ok", True) is not False
+            backup_detail = f"last={status.get('last_backup') or 'none'}, count={status.get('backup_count')}"
+        except Exception:
+            backup_ok = False
+    checks.append({"name": "backup", "ok": backup_ok, "detail": backup_detail})
+    if not backup_ok:
+        issues.append("backup")
+
+    if critical:
+        status = "critical"
+    elif issues:
+        status = "degraded"
+    else:
+        status = "ok"
+
     return {
-        "status": "ok",
+        "status": status,
         "assistant": settings.JOSEPH_NAME,
         "version": "2.0.0",
-        "phase": 8,
+        "phase": 11,
+        "model": settings.OLLAMA_MODEL,
+        "checks": checks,
+        "issues": issues + critical,
         "timestamp": datetime.now().isoformat(),
     }
 
@@ -171,12 +364,16 @@ async def system_status():
             "scheduler": _state["scheduler"] is not None,
             "google": _state["google"] is not None and _state["google"].is_available if _state["google"] else False,
             "tool_dispatcher": _state["tool_dispatcher"] is not None,
-            "hyper": _state["hyper"] is not None,
+            "hyper": False,
         },
     }
 
     if _state["memory"]:
         status["memory_stats"] = _state["memory"].get_status()
+
+    status["executive"] = bool(_state.get("executive"))
+    status["jarvis_voice"] = bool(_state.get("jarvis_voice"))
+    status["hud"] = "/hud"
 
     return status
 
@@ -192,14 +389,13 @@ async def chat(request: ChatRequest):
 
     Handles both regular chat and automation commands.
     """
-    if not _state["llm"]:
-        raise HTTPException(status_code=503, detail="LLM not available")
+    if not _ensure_core_services():
+        raise HTTPException(status_code=503, detail="LLM not available — check Ollama")
 
     llm = _state["llm"]
     memory = _state["memory"]
     personality = _state["personality"]
-    if _state.get("hyper") and memory and hasattr(_state["hyper"], "set_session_context"):
-        _state["hyper"].set_session_context(getattr(memory, "session_id", None))
+    # Hyper layer removed
 
     # Try automation first
     was_automated = False
@@ -223,43 +419,50 @@ async def chat(request: ChatRequest):
                 memory.add_user_message(request.message)
                 messages = memory.get_conversation_history()
                 memory_context = memory.get_context_for_llm(query=request.message)
-                hyper_packet = prepare_hyper_turn(_state.get("hyper"), request.message, memory=memory)
-                if hyper_packet.get("system_context"):
-                    memory_context = (
-                        f"{memory_context}\n\n{hyper_packet['system_context']}"
-                        if memory_context
-                        else hyper_packet["system_context"]
-                    )
-                extra_context = get_context_enhancement(_state.get("hyper"), request.message)
-                if extra_context:
-                    memory_context = f"{memory_context}\n\n{extra_context}" if memory_context else extra_context
 
             system_prompt = get_system_prompt(
                 user_name=settings.USER_NAME,
                 memory_context=memory_context,
             )
 
-            response_text = llm.chat(
-                messages=messages,
-                system_prompt=system_prompt,
-            )
+            # Accuracy Phase 2: prompt enrichment (learned style + honesty rule)
+            router = _state.get("router")
+            if router:
+                try:
+                    enrichment = router.get_prompt_enrichment(request.message)
+                    if enrichment:
+                        system_prompt += f"\n\n{enrichment}"
+                except Exception:
+                    pass
 
-            response_text = enhance_response(
-                _state.get("hyper"),
-                request.message,
-                response_text,
-                context={"mode": "api"},
-            )
+            # Task-routed model selection (fast for simple, smart for complex)
+            mmr = _state.get("multi_model_router")
+            if mmr and getattr(mmr, "_active_smart", None):
+                response_text = mmr.chat(
+                    messages=messages,
+                    user_input=request.message,
+                    system_prompt=system_prompt,
+                )
+            else:
+                response_text = llm.chat(
+                    messages=messages,
+                    system_prompt=system_prompt,
+                )
+
+            # Accuracy Phase 2: self-correction post-process
+            if router:
+                try:
+                    response_text = router.post_process_response(
+                        request.message,
+                        response_text,
+                        messages=messages,
+                        system_prompt=system_prompt,
+                    )
+                except Exception:
+                    pass
 
             if memory:
                 memory.add_assistant_message(response_text)
-            finalize_hyper_turn(
-                _state.get("hyper"),
-                request.message,
-                response_text,
-                elapsed_seconds=time.perf_counter() - turn_started,
-                memory=memory,
-            )
 
         except Exception as e:
             logger.error(f"API chat error: {e}")
@@ -275,27 +478,33 @@ async def chat(request: ChatRequest):
 
 @app.get("/system/diagnostics")
 async def system_diagnostics():
-    """Return hyper-layer diagnostics when available."""
-    hyper = _state.get("hyper")
-    if not hyper:
-        return {"available": False, "message": "Hyper layer not enabled"}
+    """Return system diagnostics — real health data."""
+    return await health_check()
+
+
+@app.post("/backup")
+async def trigger_backup():
+    """Trigger an immediate data backup."""
+    backup = _state.get("backup")
+    if not backup:
+        raise HTTPException(status_code=503, detail="Backup system not initialized")
     try:
-        monitor = getattr(hyper, "_system_monitor", None)
-        gpu = getattr(hyper, "_gpu_manager", None)
-        learning = getattr(hyper, "_learning_engine", None)
-        web = getattr(hyper, "_web_intelligence", None)
-        planner = getattr(hyper, "_task_planner", None)
-        return {
-            "available": True,
-            "hyper": hyper.get_status(),
-            "monitor": monitor.get_diagnostics() if monitor else None,
-            "gpu": gpu.get_status() if gpu else None,
-            "learning": learning.get_stats() if learning else None,
-            "web_cache_entries": web.get_cache_size() if web else 0,
-            "plans": planner.get_active_plans() if planner else [],
-        }
+        path = backup.create_backup(label="manual")
+        if not path:
+            raise HTTPException(status_code=500, detail="Backup failed")
+        return {"status": "ok", "backup": path.name}
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/backups")
+async def list_backups():
+    """List available data backups."""
+    backup = _state.get("backup")
+    if not backup:
+        raise HTTPException(status_code=503, detail="Backup system not initialized")
+    backups = backup.list_backups()
+    return {"backups": [b.name for b in backups], "count": len(backups)}
 
 
 @app.get("/dashboard")
@@ -377,11 +586,36 @@ async def dashboard():
 
 @app.get("/dashboard/data")
 async def dashboard_data():
-    """Return structured diagnostics data for the dashboard."""
-    hyper = _state.get("hyper")
-    if not hyper:
-        return {"system": {"hyper_enabled": False}, "performance": {}, "agent_activity": {}, "memory": {}, "research": {}, "gpu": {}, "self_improvement": {}}
-    return get_hyper_dashboard_data(hyper)
+    """Return structured telemetry for the JARVIS HUD and dashboards."""
+    _ensure_core_services()
+    data = {
+        "system": {
+            "hyper_enabled": False,
+            "model": settings.OLLAMA_MODEL,
+            "memory": bool(_state.get("memory")),
+            "started_at": _state["started_at"],
+        },
+        "executive": None,
+        "voice": _state["jarvis_voice"].get_status() if _state.get("jarvis_voice") else {"active": False},
+        "ambient": None,
+        "backup": _state["backup"].get_status() if _state.get("backup") else {"backup_count": 0},
+        "routing": _state["multi_model_router"].get_routing_stats() if _state.get("multi_model_router") else {},
+        "logs": [],
+    }
+
+    if _state.get("executive"):
+        try:
+            data["executive"] = _state["executive"].get_dashboard_data()
+        except Exception as e:
+            data["executive"] = {"error": str(e)}
+
+    try:
+        from brain.ambient_context import get_ambient_context
+        data["ambient"] = get_ambient_context()
+    except Exception:
+        pass
+
+    return data
 
 
 # ------------------------------------------------------------------ #

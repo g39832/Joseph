@@ -52,6 +52,9 @@ backups/
 *.swp
 *.swo
 
+# Freebuff tool state
+.freebuff/
+
 # OS
 .DS_Store
 Thumbs.db

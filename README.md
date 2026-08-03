@@ -1,137 +1,120 @@
-# JOSEPH — Personal AI Assistant
+# JOSEPH — Personal AI Assistant (JARVIS-Style)
 
-A fully local, free, open-source Jarvis-style AI assistant built in Python.
+A fully local, free, open-source JARVIS-style AI assistant built in Python.
 
-**Current Phase: 1 — Foundation (CLI Chat + Memory)**
-
----
-
-## What JOSEPH Can Do (Phase 1)
-
-- Chat with you through the terminal
-- Remember your conversations between sessions
-- Learn facts about you over time
-- Stream responses naturally (text appears word by word)
-- Use a consistent personality
-- Store memories with semantic search (ChromaDB)
+**Current Phase: 11 — JARVIS Experience**
 
 ---
 
-## Full Setup Guide
+## What JOSEPH Can Do
+
+- **Chat** through a polished desktop GUI (or terminal CLI) with streaming responses
+- **Remember everything** — conversations, facts, preferences, projects (SQLite + ChromaDB vector memory)
+- **Voice interaction** — wake word ("Joseph"), speech-to-text (Whisper), and neural TTS (Kokoro) for a full duplex conversation loop
+- **Executive System** — a proactive background brain that tracks goals, courses, focus time, workspace snapshots, and knowledge
+- **Operating modes** — Assistant / Executive / **JARVIS** (default): JARVIS observes and suggests without interrupting
+- **Ambient awareness** — knows the time of day, active window, clipboard, and environment context
+- **Computer awareness** — screenshots, screen analysis, code vision, document intelligence
+- **Knowledge systems** — knowledge graph, knowledge vault, continuous learning agent, web curriculum
+- **Automation** — browser/desktop tools, notes, reminders, tasks, weather, calendar/email (Google)
+- **REST API** — FastAPI server for mobile/browser integrations, plus a JARVIS-style web HUD
+- **Cognitive core** — decision engine, autonomy budget, behavior scheduling, self-improvement
+
+---
+
+## Setup Guide
 
 ### Step 1 — Install Python 3.12+
 
-Download from: https://www.python.org/downloads/
-
-During install, check **"Add Python to PATH"**.
-
-Verify:
-```
-python --version
-```
-Should show `Python 3.12.x` or higher.
-
----
+Download from https://www.python.org/downloads/ and check **"Add Python to PATH"** during install.
 
 ### Step 2 — Install Ollama
 
-Download from: https://ollama.com/download
+Install from https://ollama.com/download, then pull the models:
 
-Install it, then open a terminal and run:
 ```
-ollama serve
-```
-Leave this running in the background. Ollama must be running for JOSEPH to work.
-
----
-
-### Step 3 — Pull the AI Model
-
-In a new terminal window:
-```
-ollama pull llama3
+ollama serve          # keep this running
+ollama pull qwen2.5:14b    # primary brain
+ollama pull qwen2.5:0.5b   # ultra-fast fallback
 ```
 
-This downloads the llama3 model (~4.7GB). It only needs to be done once.
+### Step 3 — Set Up the Project
 
-Optional — pull the fallback model too:
-```
-ollama pull qwen2.5
-```
-
-Verify the model is available:
-```
-ollama list
-```
-
----
-
-### Step 4 — Set Up the Project
-
-Open a terminal in the Joseph folder (`C:\Users\Grayson\Desktop\Joseph`).
-
-Create a virtual environment:
 ```
 python -m venv venv
-```
-
-Activate it (Windows CMD):
-```
 venv\Scripts\activate
-```
-
-You should see `(venv)` at the start of your prompt.
-
----
-
-### Step 5 — Install Phase 1 Dependencies
-
-Phase 1 only needs a subset of requirements.txt. Install just what's needed:
-
-```
-pip install python-dotenv pydantic pydantic-settings ollama chromadb rich colorama
-```
-
-Or install everything at once (takes longer, includes Phase 2-5 packages):
-```
 pip install -r requirements.txt
 ```
 
-> **Note on TTS (Phase 2):** The `TTS` package requires PyTorch and is large (~2GB).
-> Skip it for Phase 1 — it's not needed yet.
+> TTS: `pip install pyttsx3` for the basic Windows voice, or install
+> `kokoro-onnx` + `onnxruntime` + `soundfile` for the high-quality neural JARVIS voice
+> (downloads ~80MB model on first use, then runs fully offline).
 
----
+### Step 4 — Configure
 
-### Step 6 — Configure Your Settings
+Edit `.env`:
 
-Open `.env` and update:
 ```
-USER_NAME=YourName        # Your name (Joseph will use this)
-OLLAMA_MODEL=llama3       # Or qwen2.5 if you prefer
+OLLAMA_MODEL=qwen2.5:14b     # primary brain (bigger = smarter)
+OLLAMA_FALLBACK_MODEL=qwen2.5:0.5b
+USER_NAME=Boss
+VOICE_ENABLED=true
 ```
 
-Everything else works with defaults.
+### Step 5 — Run JOSEPH
 
----
-
-### Step 7 — Run JOSEPH
-
-Make sure:
-1. Ollama is running (`ollama serve` in a separate terminal)
-2. Your venv is activated (`venv\Scripts\activate`)
-
-Then:
 ```
-python main.py
+python main.py               # Desktop GUI (default)
+python main.py --cli         # Terminal CLI
 ```
 
 ---
 
-## Using JOSEPH
+## Operating Modes
 
-Just type and press Enter to chat.
+| Mode | Proactive | Creates tasks | Autonomous | Description |
+|------|-----------|---------------|------------|-------------|
+| `assistant` | No | No | No | Responds only when asked |
+| `executive` | Yes | Yes | Yes | Full executive control |
+| `jarvis` (default) | Yes | No | No | Calm, observes & suggests without interrupting |
 
-### Special Commands
+Change modes in Settings, with `/mode` in the CLI, or via `settings.OPERATING_MODE`.
+
+---
+
+## Project Structure
+
+```
+joseph/
+├── brain/              # LLM, orchestration, cognition, awareness, voice loop
+├── executive/          # Goal-driven proactive companion system
+├── memory/             # Short-term, long-term, vector memory
+├── voice/              # Microphone, wake word, STT, TTS
+├── automation/         # Browser + desktop automation
+├── agents/             # Planning and task agents
+├── scheduler/          # Reminders and scheduling
+├── api/                # FastAPI REST server
+├── ui/                 # Desktop GUI (customtkinter)
+├── web_hud/            # JARVIS-style web HUD
+├── configs/            # Settings, logging, JSON config
+├── logs/               # Rotating log files
+├── data/               # SQLite DB + ChromaDB (auto-created)
+└── main.py             # Entry point
+```
+
+---
+
+## JARVIS Upgrade Roadmap (implemented)
+
+- **Phase A — Foundation**: 14b model primary (0.5b fallback), TTS enabled, README accurate, dead Hyper-layer code removed
+- **Phase B — Duplex Voice**: always-on loop `wake word → STT → LLM → TTS` via `brain/jarvis_voice.py`
+- **Phase C — Ambient Awareness**: `brain/ambient_context.py` feeds time/window/clipboard context into every response
+- **Phase D — Real Control**: executive cognitive-action stubs completed with notifications & task follow-through
+- **Phase E — HUD**: `web_hud/index.html` — JARVIS-style holographic dashboard served by the FastAPI server
+
+---
+
+## Special Commands
 
 | Command | What it does |
 |---------|-------------|
@@ -140,88 +123,31 @@ Just type and press Enter to chat.
 | `/facts` | Show what Joseph knows about you |
 | `/remember <text>` | Explicitly save something to memory |
 | `/search <query>` | Search your memories |
+| `/mode <assistant\|executive\|jarvis>` | Switch operating mode |
 | `/clear` | Clear current conversation |
 | `/status` | Show system status |
 | `/quit` | Exit Joseph |
-
-### Example Session
-
-```
-Joseph [09:15]: Good morning. What are we working on today?
-
-You: I'm building a Python project for work. My name is Grayson.
-
-Joseph [09:15]: Got it, Grayson. What kind of Python project are you working on?
-
-You: /remember I prefer dark mode in all editors
-
-✓ Saved to memory: I prefer dark mode in all editors
-
-You: /facts
-```
-
----
-
-## Project Structure
-
-```
-joseph/
-├── brain/              # LLM interface, personality, prompts
-├── memory/             # Short-term, long-term, vector memory
-├── voice/              # Phase 2: microphone, wake word, TTS
-├── automation/         # Phase 3: browser + desktop automation
-├── agents/             # Phase 4-5: planning and task agents
-├── scheduler/          # Phase 5: reminders and scheduling
-├── api/                # REST API server
-├── ui/                 # CLI interface
-├── configs/            # Settings, logging, JSON config
-├── logs/               # Rotating log files
-├── data/               # SQLite DB + ChromaDB (auto-created)
-├── .env                # Your personal config (never commit this)
-├── requirements.txt    # All dependencies
-└── main.py             # Entry point
-```
-
----
-
-## Phases Roadmap
-
-| Phase | Status | Features |
-|-------|--------|---------|
-| 1 | ✅ Complete | CLI chat, memory, personality, Ollama |
-| 2 | 🔜 Next | Voice input/output, wake word "Joseph" |
-| 3 | 🔜 | Browser automation, desktop control |
-| 4 | 🔜 | Advanced memory, emotional context |
-| 5 | 🔜 | Scheduling, reminders, autonomous tasks |
-
----
-
-## Troubleshooting
-
-**"Cannot connect to Ollama"**
-→ Run `ollama serve` in a separate terminal window and keep it open.
-
-**"Model not found"**
-→ Run `ollama pull llama3` and wait for it to finish.
-
-**"ModuleNotFoundError"**
-→ Make sure your venv is activated: `venv\Scripts\activate`
-
-**Responses are slow**
-→ Normal for first response (model loads into memory). Subsequent responses are faster.
-→ If consistently slow, try a smaller model: change `OLLAMA_MODEL=qwen2.5:3b` in `.env`
-
-**ChromaDB errors on startup**
-→ Joseph still works without it. SQLite memory is always available.
-→ Try: `pip install chromadb --upgrade`
 
 ---
 
 ## Data & Privacy
 
 All data stays on your machine:
+
 - Conversations: `data/memory.db` (SQLite)
 - Vector memories: `data/chroma/` (ChromaDB)
 - Logs: `logs/joseph.log`
 
 Nothing is sent to the internet. The LLM runs locally via Ollama.
+
+---
+
+## Troubleshooting
+
+**"Cannot connect to Ollama"** → Run `ollama serve` in a separate terminal and keep it open.
+
+**"Model not found"** → `ollama pull qwen2.5:14b` (the fallback 0.5b model is used automatically if the primary isn't pulled yet).
+
+**No voice output** → Install `pyttsx3` (fast, basic) or `kokoro-onnx` + `onnxruntime` + `soundfile` (neural). Check `VOICE_ENABLED=true` in `.env`.
+
+**Responses are slow** → First response loads the model into memory. If consistently slow, switch `OLLAMA_MODEL=qwen2.5:7b` or back to `0.5b`.

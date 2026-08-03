@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>JOSEPH — Command HUD</title>
+<style>
+  :root {
+    --bg0: #04070d;
+    --bg1: #081020;
+    --panel: rgba(10, 22, 40, .78);
+    --panel-border: rgba(80, 180, 255, .22);
+    --text: #d9ecff;
+    --muted: #5f7fa3;
+    --cyan: #4dd8ff;
+    --cyan-dim: rgba(77, 216, 255, .35);
+    --green: #55e6a0;
+    --amber: #ffc964;
+    --red: #ff6b6b;
+    --mono: "Consolas", "SF Mono", monospace;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background:
+      radial-gradient(1200px 600px at 70% -10%, rgba(40, 120, 200, .18), transparent 60%),
+      radial-gradient(900px 500px at 10% 110%, rgba(0, 200, 255, .10), transparent 55%),
+      linear-gradient(180deg, var(--bg0), var(--bg1) 45%, var(--bg0));
+    color: var(--text);
+    font-family: var(--mono);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+  .scanline {
+    position: fixed; inset: 0; pointer-events: none; z-index: 40;
+    background: repeating-linear-gradient(0deg, rgba(255,255,255,.018) 0 1px, transparent 1px 4px);
+    mix-blend-mode: overlay;
+  }
+  .hud { max-width: 1280px; margin: 0 auto; padding: 26px 28px 60px; position: relative; z-index: 2; }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 16px; border-bottom: 1px solid var(--panel-border);
+    margin-bottom: 20px;
+  }
+  .logo { display: flex; align-items: center; gap: 14px; }
+  .ring {
+    width: 34px; height: 34px; border-radius: 50%;
+    border: 2px solid var(--cyan);
+    box-shadow: 0 0 18px var(--cyan-dim), inset 0 0 10px rgba(77,216,255,.15);
+    display: grid; place-items: center; font-size: 13px; color: var(--cyan);
+    animation: spin 6s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  h1 { font-size: 22px; letter-spacing: 3px; color: #fff; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 11px; letter-spacing: 2px; margin-top: 2px; }
+  .mode-badge {
+    font-size: 12px; letter-spacing: 2px; color: var(--cyan);
+    border: 1px solid var(--cyan-dim); padding: 6px 14px; border-radius: 4px;
+    background: rgba(77,216,255,.06); text-transform: uppercase;
+  }
+  .grid {
+    display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px;
+  }
+  .panel {
+    background: var(--panel);
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    padding: 16px;
+    position: relative;
+    overflow: hidden;
+    backdrop-filter: blur(4px);
+  }
+  .panel::before {
+    content: ""; position: absolute; top: 0; left: 0; right: 0; height: 1px;
+    background: linear-gradient(90deg, transparent, var(--cyan-dim), transparent);
+  }
+  .panel h2 {
+    font-size: 11px; letter-spacing: 2.5px; color: var(--cyan);
+    margin-bottom: 12px; text-transform: uppercase; font-weight: 600;
+  }
+  .col-3 { grid-column: span 3; }
+  .col-4 { grid-column: span 4; }
+  .col-5 { grid-column: span 5; }
+  .col-6 { grid-column: span 6; }
+  .col-7 { grid-column: span 7; }
+  .col-8 { grid-column: span 8; }
+  .col-12 { grid-column: span 12; }
+
+  /* Radar */
+  .radar-wrap { display: grid; place-items: center; padding: 8px 0; }
+  .radar {
+    position: relative; width: 180px; height: 180px; border-radius: 50%;
+    border: 1px solid var(--cyan-dim);
+    background: radial-gradient(circle, rgba(77,216,255,.05), rgba(77,216,255,.02) 60%, transparent);
+  }
+  .radar::before, .radar::after {
+    content: ""; position: absolute; border-radius: 50%;
+    border: 1px solid rgba(77,216,255,.12);
+  }
+  .radar::before { inset: 25%; }
+  .radar::after { inset: 50%; }
+  .sweep {
+    position: absolute; inset: 0; border-radius: 50%;
+    background: conic-gradient(from 0deg, rgba(77,216,255,.45), transparent 60deg);
+    animation: sweep 3.2s linear infinite;
+  }
+  @keyframes sweep { to { transform: rotate(360deg); } }
+  .radar-core {
+    position: absolute; top: 50%; left: 50%; width: 8px; height: 8px;
+    margin: -4px 0 0 -4px; border-radius: 50%;
+    background: var(--cyan); box-shadow: 0 0 14px var(--cyan);
+    animation: pulse 2s ease-in-out infinite;
+  }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  .stat { display: flex; justify-content: space-between; padding: 7px 0; border-bottom: 1px dashed rgba(95,127,163,.18); font-size: 12px; }
+  .stat:last-child { border-bottom: none; }
+  .stat .k { color: var(--muted); }
+  .stat .v { color: var(--text); text-align: right; }
+  .stat .v.good { color: var(--green); }
+  .stat .v.warn { color: var(--amber); }
+  .stat .v.bad { color: var(--red); }
+
+  .briefing {
+    font-size: 12.5px; line-height: 1.75; color: #cfe8ff; white-space: pre-wrap;
+    max-height: 260px; overflow-y: auto;
+  }
+  .briefing::-webkit-scrollbar, .logs::-webkit-scrollbar { width: 6px; }
+  .briefing::-webkit-scrollbar-thumb, .logs::-webkit-scrollbar-thumb { background: var(--cyan-dim); border-radius: 3px; }
+
+  .bar-row { margin-bottom: 10px; }
+  .bar-row .label { display: flex; justify-content: space-between; font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+  .bar { height: 8px; background: rgba(95,127,163,.18); border-radius: 4px; overflow: hidden; }
+  .bar > i { display: block; height: 100%; background: linear-gradient(90deg, var(--cyan), var(--green)); border-radius: 4px; transition: width .6s ease; }
+
+  .logs { font-size: 11.5px; color: var(--muted); max-height: 200px; overflow-y: auto; line-height: 1.6; }
+  .logs .t { color: var(--cyan); }
+
+  /* Chat */
+  .chat-box { display: flex; gap: 10px; margin-top: 12px; }
+  .chat-box input {
+    flex: 1; background: rgba(8,16,32,.85); border: 1px solid var(--panel-border);
+    border-radius: 6px; padding: 12px 14px; color: var(--text); font-family: var(--mono);
+    font-size: 13px; outline: none;
+  }
+  .chat-box input:focus { border-color: var(--cyan); box-shadow: 0 0 12px rgba(77,216,255,.15); }
+  .chat-box button {
+    background: rgba(77,216,255,.12); color: var(--cyan); border: 1px solid var(--cyan-dim);
+    border-radius: 6px; padding: 0 22px; font-family: var(--mono); font-size: 12px;
+    letter-spacing: 1.5px; cursor: pointer; transition: all .15s ease;
+  }
+  .chat-box button:hover { background: rgba(77,216,255,.25); box-shadow: 0 0 14px rgba(77,216,255,.2); }
+  .chat-out {
+    margin-top: 12px; font-size: 12.5px; line-height: 1.7; color: #cfe8ff;
+    white-space: pre-wrap; max-height: 180px; overflow-y: auto;
+  }
+  .status-bar {
+    position: fixed; left: 0; right: 0; bottom: 0; z-index: 30;
+    background: rgba(4,7,13,.85); border-top: 1px solid var(--panel-border);
+    padding: 10px 28px; display: flex; justify-content: space-between;
+    font-size: 11px; color: var(--muted); letter-spacing: 1px;
+  }
+  .status-bar .live { color: var(--green); }
+  @media (max-width: 900px) { .col-3,.col-4,.col-5,.col-6,.col-7,.col-8 { grid-column: span 12; } }
+</style>
+</head>
+<body>
+<div class="scanline"></div>
+<div class="hud">
+  <header>
+    <div class="logo">
+      <div class="ring">◈</div>
+      <div>
+        <h1>JOSEPH</h1>
+        <div class="sub">COMMAND HUD · PHASE 11</div>
+      </div>
+    </div>
+    <div class="mode-badge" id="mode">JARVIS</div>
+  </header>
+
+  <div class="grid">
+    <section class="panel col-4">
+      <h2>Systems Radar</h2>
+      <div class="radar-wrap">
+        <div class="radar"><div class="sweep"></div><div class="radar-core"></div></div>
+      </div>
+      <div id="radar-stats"></div>
+    </section>
+
+    <section class="panel col-8">
+      <h2>Daily Briefing</h2>
+      <div class="briefing" id="briefing">Loading briefing…</div>
+    </section>
+
+    <section class="panel col-4">
+      <h2>Focus &amp; Goals</h2>
+      <div id="focus"></div>
+    </section>
+
+    <section class="panel col-4">
+      <h2>Knowledge Systems</h2>
+      <div id="knowledge"></div>
+    </section>
+
+    <section class="panel col-4">
+      <h2>System Status</h2>
+      <div id="system"></div>
+    </section>
+
+    <section class="panel col-6">
+      <h2>Health &amp; Integrity</h2>
+      <div id="health">Loading health checks…</div>
+    </section>
+
+    <section class="panel col-6">
+      <h2>Backup &amp; Routing</h2>
+      <div id="backup"></div>
+    </section>
+
+    <section class="panel col-6">
+      <h2>Activity Log</h2>
+      <div class="logs" id="logs">Waiting for telemetry…</div>
+    </section>
+
+    <section class="panel col-6">
+      <h2>Voice Link</h2>
+      <div id="voice"></div>
+      <div class="chat-box">
+        <input id="chat-input" placeholder="Issue a command to Joseph…" />
+        <button id="chat-btn">Send</button>
+      </div>
+      <div class="chat-out" id="chat-out"></div>
+    </section>
+  </div>
+</div>
+
+<div class="status-bar">
+  <span><span class="live">●</span> <span id="conn">connecting…</span></span>
+  <span id="clock">--:--:--</span>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const fmt = v => (v === null || v === undefined || v === "") ? "—" : String(v);
+
+function statRow(k, v, cls = "") {
+  return `<div class="stat"><div class="k">${k}</div><div class="v ${cls}">${fmt(v)}</div></div>`;
+}
+
+function clock() {
+  $("clock").textContent = new Date().toLocaleTimeString();
+}
+setInterval(clock, 1000); clock();
+
+async function refresh() {
+  try {
+    const r = await fetch("/dashboard/data");
+    const d = await r.json();
+    render(d);
+    $("conn").textContent = "SYSTEMS ONLINE";
+  } catch (e) {
+    $("conn").textContent = "OFFLINE — API not reachable";
+  }
+  try {
+    const hr = await fetch("/health");
+    const h = await hr.json();
+    renderHealth(h);
+  } catch (e) { /* health panel stays on loading state */ }
+}
+
+function renderHealth(h) {
+  const cls = h.status === "ok" ? "good" : (h.status === "degraded" ? "warn" : "bad");
+  let html = statRow("Overall", h.status.toUpperCase(), cls);
+  (h.checks || []).forEach(c => {
+    html += statRow(c.name, c.detail || (c.ok ? "ok" : "FAIL"), c.ok ? "good" : "bad");
+  });
+  $("health").innerHTML = html;
+}
+
+function renderBackup(d) {
+  const b = d.backup || {};
+  const rt = d.routing || {};
+  const models = rt.models || {};
+  const tiers = rt.by_tier || {};
+  let html =
+    statRow("Last backup", b.last_backup || "none", b.last_backup ? "good" : "warn") +
+    statRow("Backups kept", (b.backup_count || 0) + "") +
+    statRow("Last backup ok", b.last_backup_ok === false ? "FAILED" : "ok", b.last_backup_ok === false ? "bad" : "good") +
+    statRow("Fast model", models.fast || "—") +
+    statRow("Smart model", models.smart || "—") +
+    statRow("Code model", models.code || "—") +
+    statRow("Routed requests", rt.total_requests || 0);
+  $("backup").innerHTML = html;
+}
+
+function render(d) {
+  const mode = (d.executive && d.executive.operating_mode) ? d.executive.operating_mode.current_mode : "jarvis";
+  $("mode").textContent = mode.toUpperCase();
+
+  // Radar stats
+  const s = d.system || {};
+  $("radar-stats").innerHTML =
+    statRow("LLM", s.model || "—") +
+    statRow("Memory", s.memory ? "online" : "offline", s.memory ? "good" : "bad") +
+    statRow("Voice", (d.voice && d.voice.active) ? "active" : "standby", d.voice && d.voice.active ? "good" : "warn") +
+    statRow("Ambient", d.ambient ? "aware" : "—", d.ambient ? "good" : "") +
+    statRow("Uptime", s.started_at ? timeAgo(s.started_at) : "—");
+
+  // Briefing
+  const exec = d.executive || {};
+  $("briefing").textContent =
+    exec.briefing || exec.agenda || "No briefing available yet. Set some goals and Joseph will start briefing you.";
+
+  // Focus & goals
+  let focusHtml = "";
+  const goals = exec.goals || [];
+  if (goals.length) {
+    goals.slice(0, 4).forEach(g => {
+      const pct = g.progress_pct || 0;
+      focusHtml += `<div class="bar-row"><div class="label"><span>${g.title}</span><span>${pct}%</span></div>
+        <div class="bar"><i style="width:${Math.min(100, pct)}%"></i></div></div>`;
+    });
+  } else {
+    focusHtml = statRow("Top priority", "None set");
+  }
+  const f = exec.focus || {};
+  focusHtml += statRow("Focus today", (f.today_minutes || 0) + " min");
+  focusHtml += statRow("Streak", (f.streak_days || 0) + " days");
+  $("focus").innerHTML = focusHtml;
+
+  // Knowledge
+  const kg = exec.knowledge_graph || {};
+  const cl = exec.continuous_learning || {};
+  $("knowledge").innerHTML =
+    statRow("Knowledge graph", (kg.total_nodes || 0) + " nodes") +
+    statRow("Edges", kg.total_edges || 0) +
+    statRow("Learning topics", cl.topics_generated || 0) +
+    statRow("Study guides", (exec.study_guides || {}).total_guides || 0) +
+    statRow("Material docs", (exec.material_ingestion || {}).total_documents || 0);
+
+  // System
+  const obs = exec.observations || {};
+  const notif = exec.notifications || {};
+  $("system").innerHTML =
+    statRow("Operating mode", mode) +
+    statRow("Observations pending", obs.pending || 0) +
+    statRow("Notifications pending", notif.pending || 0) +
+    statRow("Pending tasks", (exec.initiatives || {}).pending_tasks || 0) +
+    statRow("Workspace snapshots", (exec.workspace || {}).total_snapshots || 0);
+
+  // Activity log
+  if (d.logs && d.logs.length) {
+    $("logs").innerHTML = d.logs.map(l => `<div><span class="t">[${l.ts}]</span> ${l.msg}</div>`).join("");
+  }
+
+  // Voice
+  const v = d.voice || {};
+  $("voice").innerHTML =
+    statRow("Loop", v.active ? "always-on" : "standby", v.active ? "good" : "warn") +
+    statRow("State", v.state || "—") +
+    statRow("Mic", v.microphone ? "ready" : "unavailable", v.microphone ? "good" : "bad") +
+    statRow("TTS", v.tts ? "ready" : "unavailable", v.tts ? "good" : "bad");
+
+  // Backup & routing
+  renderBackup(d);
+}
+
+function timeAgo(iso) {
+  const sec = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (sec < 60) return Math.round(sec) + "s";
+  if (sec < 3600) return Math.round(sec / 60) + "m";
+  return Math.round(sec / 3600) + "h";
+}
+
+async function sendCommand() {
+  const input = $("chat-input");
+  const text = input.value.trim();
+  if (!text) return;
+  input.value = "";
+  $("chat-out").textContent = "JOSEPH: processing…";
+  try {
+    const r = await fetch("/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ message: text, stream: false }),
+    });
+    const j = await r.json();
+    $("chat-out").textContent = "YOU: " + text + "\n\nJOSEPH: " + (j.response || "(no response)");
+  } catch (e) {
+    $("chat-out").textContent = "Link failed: " + e.message;
+  }
+}
+
+$("chat-btn").addEventListener("click", sendCommand);
+$("chat-input").addEventListener("keydown", e => { if (e.key === "Enter") sendCommand(); });
+
+refresh();
+setInterval(refresh, 4000);
+</script>
+</body>
+</html>
