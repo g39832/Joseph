@@ -59,24 +59,54 @@ class LLMInterface:
             available = [m.model for m in models_response.models]
             logger.debug(f"Available Ollama models: {available}")
 
-            # Normalize model names for comparison (strip :latest suffix)
             def normalize(name: str) -> str:
+                # Keep the full model:tag so qwen2.5:14b and qwen2.5:0.5b
+                # are treated as distinct. Only strip an explicit :latest.
+                n = name.strip().lower()
+                if n.endswith(":latest"):
+                    n = n[: -len(":latest")]
+                return n
+
+            def base(name: str) -> str:
+                # Family name only (the part before any :tag)
                 return name.split(":")[0].lower()
 
-            available_normalized = [normalize(m) for m in available]
+            available_norm = [normalize(m) for m in available]
 
-            if normalize(self.model) in available_normalized:
+            # 1) Exact match on the primary model (model:tag aware)
+            if normalize(self.model) in available_norm:
                 self._active_model = self.model
                 logger.info(f"LLM ready: {self.model}")
                 return True
 
-            # Try fallback
-            if normalize(self.fallback_model) in available_normalized:
+            # 2) Exact match on the fallback model
+            if normalize(self.fallback_model) in available_norm:
                 logger.warning(
                     f"Primary model '{self.model}' not found. "
                     f"Falling back to '{self.fallback_model}'."
                 )
                 self._active_model = self.fallback_model
+                return True
+
+            # 3) Base-name fallback: any tag of the same family
+            primary_base = base(self.model)
+            family = [m for m in available if base(m) == primary_base]
+            if family:
+                logger.warning(
+                    f"Exact model '{self.model}' not found; "
+                    f"using family match '{family[0]}'."
+                )
+                self._active_model = family[0]
+                return True
+
+            # 4) Fallback family
+            fb_base = base(self.fallback_model)
+            family = [m for m in available if base(m) == fb_base]
+            if family:
+                logger.warning(
+                    f"Using fallback family match '{family[0]}'."
+                )
+                self._active_model = family[0]
                 return True
 
             logger.error(
@@ -210,7 +240,7 @@ class LLMInterface:
             logger.error(f"LLM stream error: {e}")
             yield "\n[Connection error. Is Ollama running?]"
 
-    def generate(self, prompt: str, temperature: Optional[float] = None) -> str:
+    def generate(self, prompt: str, temperature: Optional[float] = None, max_tokens: Optional[int] = None) -> str:
         """
         Simple single-prompt generation (no conversation history).
         Useful for summarization, classification, extraction tasks.
@@ -218,6 +248,7 @@ class LLMInterface:
         Args:
             prompt: The full prompt text.
             temperature: Optional temperature override.
+            max_tokens: Optional max tokens override.
 
         Returns:
             Generated text string.
@@ -225,7 +256,7 @@ class LLMInterface:
         model = self.get_active_model()
         options = {
             "temperature": temperature or 0.3,  # Lower temp for utility tasks
-            "num_predict": 512,
+            "num_predict": max_tokens or 512,
         }
 
         try:

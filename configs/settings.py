@@ -105,6 +105,14 @@ class Settings:
     API_PORT: int = int(os.getenv("API_PORT", "8000"))
 
     # --- Voice ---
+    VOICE_ENABLED: bool = os.getenv(
+        "VOICE_ENABLED",
+        str(_json_cfg.get("voice", {}).get("enabled", True)),
+    ).lower() == "true"
+    TTS_ENABLED: bool = os.getenv(
+        "TTS_ENABLED",
+        str(_json_cfg.get("voice", {}).get("tts_enabled", True)),
+    ).lower() == "true"
     WAKE_WORD: str = os.getenv("WAKE_WORD", "joseph").lower()
     MIC_DEVICE_INDEX: Optional[int] = (
         int(os.getenv("MIC_DEVICE_INDEX", "0"))
@@ -116,6 +124,18 @@ class Settings:
         "TTS_MODEL", "tts_models/en/ljspeech/tacotron2-DDC"
     )
 
+    # --- Ambient Awareness (Phase C: JARVIS upgrade) ---
+    AMBIENT_AWARENESS_ENABLED: bool = os.getenv(
+        "AMBIENT_AWARENESS_ENABLED",
+        str(_json_cfg.get("ambient", {}).get("enabled", True)),
+    ).lower() == "true"
+    AMBIENT_MAX_CONTEXT_CHARS: int = int(
+        os.getenv(
+            "AMBIENT_MAX_CONTEXT_CHARS",
+            str(_json_cfg.get("ambient", {}).get("max_context_chars", 700)),
+        )
+    )
+
     # --- Safety ---
     REQUIRE_CONFIRMATION_FOR_SHELL: bool = (
         os.getenv("REQUIRE_CONFIRMATION_FOR_SHELL", "true").lower() == "true"
@@ -125,6 +145,66 @@ class Settings:
     )
     REQUIRE_CONFIRMATION_FOR_EMAIL: bool = (
         os.getenv("REQUIRE_CONFIRMATION_FOR_EMAIL", "true").lower() == "true"
+    )
+
+    # --- Data Backups (Production hardening) ---
+    BACKUP_ENABLED: bool = os.getenv(
+        "BACKUP_ENABLED",
+        str(_json_cfg.get("backup", {}).get("enabled", True)),
+    ).lower() == "true"
+    BACKUP_INTERVAL_HOURS: float = float(
+        os.getenv(
+            "BACKUP_INTERVAL_HOURS",
+            str(_json_cfg.get("backup", {}).get("interval_hours", 24)),
+        )
+    )
+    BACKUP_KEEP: int = int(
+        os.getenv(
+            "BACKUP_KEEP",
+            str(_json_cfg.get("backup", {}).get("keep", 5)),
+        )
+    )
+
+    # --- Accuracy (Phase 2: JARVIS accuracy) ---
+    SELF_CORRECTION_ENABLED: bool = os.getenv(
+        "SELF_CORRECTION_ENABLED",
+        str(_json_cfg.get("accuracy", {}).get("self_correction", True)),
+    ).lower() == "true"
+    CLARIFY_WHEN_UNSURE: bool = os.getenv(
+        "CLARIFY_WHEN_UNSURE",
+        str(_json_cfg.get("accuracy", {}).get("clarify_when_unsure", True)),
+    ).lower() == "true"
+    CLARIFY_CONFIDENCE_THRESHOLD: float = float(
+        _json_cfg.get("accuracy", {}).get("clarify_confidence_threshold", 0.35)
+    )
+
+    # --- Proactivity tuning (Phase 3: personal effectiveness) ---
+    PROACTIVITY_DAILY_CAP: int = int(
+        _json_cfg.get("proactivity", {}).get("daily_cap", 5)
+    )
+    PROACTIVITY_COOLDOWN_SECONDS: int = int(
+        _json_cfg.get("proactivity", {}).get("cooldown_seconds", 3600)
+    )
+    PROACTIVITY_THRESHOLD: float = float(
+        _json_cfg.get("proactivity", {}).get("threshold", 0.5)
+    )
+
+    # --- Operating Mode (Phase 7) ---
+    OPERATING_MODE: str = os.getenv(
+        "OPERATING_MODE",
+        _json_cfg.get("mode", {}).get("default", "jarvis"),
+    )
+    PROACTIVE_LEVEL: str = os.getenv(
+        "PROACTIVE_LEVEL",
+        _json_cfg.get("mode", {}).get("proactive_level", "medium"),
+    )
+    NOTIFICATION_LEVEL: str = os.getenv(
+        "NOTIFICATION_LEVEL",
+        _json_cfg.get("mode", {}).get("notification_level", "important"),
+    )
+    AUTONOMOUS_ACTION_LEVEL: str = os.getenv(
+        "AUTONOMOUS_ACTION_LEVEL",
+        _json_cfg.get("mode", {}).get("autonomous_action_level", "suggest_only"),
     )
 
     # --- UI ---

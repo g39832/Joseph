@@ -2,19 +2,25 @@
   "assistant": {
     "name": "Joseph",
     "version": "1.0.0",
-    "phase": 1,
+    "phase": 11,
     "personality": "calm, intelligent, helpful, slightly futuristic",
     "response_style": "concise",
     "language": "en"
   },
+  "mode": {
+    "default": "jarvis",
+    "proactive_level": "medium",
+    "notification_level": "important",
+    "autonomous_action_level": "suggest_only"
+  },
   "llm": {
     "provider": "ollama",
-    "model": "qwen2.5:0.5b",
-    "fallback_model": "qwen2.5:14b",
+    "model": "qwen2.5:14b",
+    "fallback_model": "qwen2.5:0.5b",
     "temperature": 0.5,
-    "max_tokens": 256,
+    "max_tokens": 512,
     "stream": true,
-    "num_predict": 256,
+    "num_predict": 512,
     "repeat_penalty": 1.0
   },
   "memory": {
@@ -25,10 +31,15 @@
     "chroma_collection": "joseph_memory"
   },
   "voice": {
+    "enabled": true,
     "wake_word": "joseph",
     "whisper_model": "base.en",
-    "tts_enabled": false,
+    "tts_enabled": true,
     "push_to_talk": false
+  },
+  "ambient": {
+    "enabled": true,
+    "max_context_chars": 700
   },
   "safety": {
     "confirm_shell_commands": true,
@@ -40,6 +51,21 @@
   "scheduler": {
     "enabled": false,
     "timezone": "UTC"
+  },
+  "backup": {
+    "enabled": true,
+    "interval_hours": 24,
+    "keep": 5
+  },
+  "accuracy": {
+    "self_correction": true,
+    "clarify_when_unsure": true,
+    "clarify_confidence_threshold": 0.35
+  },
+  "proactivity": {
+    "daily_cap": 5,
+    "cooldown_seconds": 3600,
+    "threshold": 0.5
   },
   "ui": {
     "theme": "dark",

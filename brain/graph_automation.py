@@ -40,8 +40,8 @@ class GraphAutomation:
     def _lazy_graph(self):
         if self._graph is None:
             try:
-                from hyper.knowledge_graph import KnowledgeGraph
-                self._graph = KnowledgeGraph()
+                from brain.conversation_graph import conversation_graph
+                self._graph = conversation_graph
             except Exception as e:
                 logger.debug(f"KnowledgeGraph unavailable: {e}")
         return self._graph

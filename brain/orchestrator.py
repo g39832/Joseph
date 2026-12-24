@@ -14,6 +14,8 @@ import re
 import time
 from typing import Optional
 
+from configs.settings import settings
+
 logger = logging.getLogger(__name__)
 
 # Intent categories
@@ -163,13 +165,128 @@ class AssistantRouter:
         hyper_engine=None,
         memory_relevance=None,
         smart_cache=None,
+        retrieval_engine=None,
+        retrieval_metrics=None,
     ):
         self.llm = llm
         self.memory = memory
         self.hyper_engine = hyper_engine
         self._memory_relevance = memory_relevance
         self._smart_cache = smart_cache
+        self._retrieval_engine = retrieval_engine
+        self._retrieval_metrics = retrieval_metrics
         self._context_assembler = None
+        self._self_corrector = None
+        self._personality_learning = None
+        self._executive = None
+
+    def _lazy_self_corrector(self):
+        """Lazily construct the self-correction loop (accuracy Phase 2)."""
+        if self._self_corrector is None:
+            try:
+                from brain.self_correction import SelfCorrection
+                self._self_corrector = SelfCorrection(
+                    llm=self.llm,
+                    enabled=getattr(settings, "SELF_CORRECTION_ENABLED", True),
+                )
+            except Exception as e:
+                logger.debug(f"SelfCorrection init skipped: {e}")
+        return self._self_corrector
+
+    def post_process_response(
+        self,
+        user_input: str,
+        response: str,
+        messages: list = None,
+        system_prompt: str = None,
+    ) -> str:
+        """
+        Accuracy Phase 2 pipeline applied AFTER the LLM generates a reply:
+          1. Self-correction — catches refusals / too-short answers and retries
+          2. Personality-learning style modifier applied at prompt time (see
+             get_prompt_enrichment)
+
+        Returns the (possibly corrected) response.
+        """
+        if not response:
+            return response
+        corrector = self._lazy_self_corrector()
+        if corrector:
+            try:
+                response = corrector.check_and_correct(
+                    question=user_input,
+                    response=response,
+                    messages=messages,
+                    system_prompt=system_prompt,
+                )
+            except Exception as e:
+                logger.debug(f"Self-correction post-process error: {e}")
+        return response
+
+    def get_prompt_enrichment(self, user_input: str = "") -> str:
+        """
+        Build the enrichment block appended to system prompts for accuracy
+        and personalization:
+          - Learned style modifier from PersonalityLearning
+          - Clarify-instead-of-hallucinate instruction when retrieval
+            confidence is low for a factual question
+        Returns "" when nothing applies.
+        """
+        parts = []
+
+        # 1) Personal profile (Phase 3: learned preferences + facts + goals)
+        try:
+            from brain.personal_profile import build_personal_profile
+            profile = build_personal_profile(memory=self.memory, executive=self._executive_ref())
+            if profile:
+                parts.append(profile)
+        except Exception as e:
+            logger.debug(f"Personal profile enrichment error: {e}")
+
+        # 2) Clarify-instead-of-hallucinate for low-confidence factual queries
+        if (
+            user_input
+            and getattr(settings, "CLARIFY_WHEN_UNSURE", True)
+            and self._retrieval_engine
+            and self._looks_factual(user_input)
+        ):
+            try:
+                rf = self._retrieval_engine.retrieval_first_check(user_input)
+                threshold = getattr(settings, "CLARIFY_CONFIDENCE_THRESHOLD", 0.35)
+                if not rf.get("has_relevant") or rf.get("avg_relevance", 0) < threshold:
+                    parts.append(
+                        "## Honesty Rule\n"
+                        "You do not have reliable memory or retrieved knowledge for this question. "
+                        "If you are not certain of the answer, say so directly (one line), then "
+                        "offer to research it rather than guessing or inventing facts."
+                    )
+            except Exception as e:
+                logger.debug(f"Clarify check error: {e}")
+
+        return "\n\n".join(parts)
+
+    def _executive_ref(self):
+        """Return the executive agent reference if wired (set by main.py)."""
+        return getattr(self, "_executive", None)
+
+    def set_executive(self, executive) -> None:
+        """Attach the executive agent for personal-profile enrichment."""
+        self._executive = executive
+
+    def _looks_factual(self, text: str) -> bool:
+        """Heuristic: does this read like a factual question needing accuracy?"""
+        lower = text.lower()
+        starters = [
+            "what", "who", "when", "where", "why", "how", "which",
+            "is ", "are ", "does ", "can ", "tell me about", "explain",
+            "define", "difference between", "meaning of",
+        ]
+        return any(lower.startswith(s) or f" {s.strip()}" in lower for s in starters)
+
+    def set_retrieval_engine(self, retrieval_engine, retrieval_metrics=None):
+        self._retrieval_engine = retrieval_engine
+        if retrieval_metrics:
+            self._retrieval_metrics = retrieval_metrics
         self._auto_tools = None
         self._graph_automation = None
         self._last_result: Optional[OrchestrationResult] = None
@@ -416,7 +533,31 @@ class AssistantRouter:
             intent = self.detect_intent(user_input)
             result.intent = intent
 
-            # 2. Build plan
+            # 2a. Retrieval-first check: do we already know the answer?
+            if self._retrieval_engine and intent in (INTENT_MEMORY, INTENT_RESEARCH, INTENT_CONVERSATION):
+                try:
+                    rf = self._retrieval_engine.retrieval_first_check(user_input)
+                    if rf["has_relevant"] and rf["top_result"]:
+                        result.context_sources.append({
+                            "type": "retrieval_first",
+                            "source": rf["top_result"].source,
+                            "content_snippet": rf["top_result"].content[:200],
+                            "relevance": rf["top_result"].relevance_score,
+                        })
+                    if self._retrieval_metrics:
+                        self._retrieval_metrics.log_query(
+                            query_type="semantic" if intent == INTENT_MEMORY else "keyword",
+                            hit=rf["has_relevant"],
+                            result_count=rf["result_count"],
+                            avg_relevance=rf["avg_relevance"],
+                            response_time=0.0,
+                            source=rf["top_result"].source if rf["top_result"] else None,
+                            query_text=user_input,
+                        )
+                except Exception as e:
+                    logger.debug(f"Retrieval-first check error: {e}")
+
+            # 2b. Build plan
             plan = self.build_plan(intent, user_input)
             result.plan = plan
 
@@ -463,7 +604,9 @@ class AssistantRouter:
 
 
 def create_router(llm=None, memory=None, hyper_engine=None,
-                  memory_relevance=None, smart_cache=None) -> AssistantRouter:
+                  memory_relevance=None, smart_cache=None,
+                  retrieval_engine=None, retrieval_metrics=None) -> AssistantRouter:
     """Convenience factory for creating an AssistantRouter."""
     return AssistantRouter(llm=llm, memory=memory, hyper_engine=hyper_engine,
-                          memory_relevance=memory_relevance, smart_cache=smart_cache)
+                          memory_relevance=memory_relevance, smart_cache=smart_cache,
+                          retrieval_engine=retrieval_engine, retrieval_metrics=retrieval_metrics)

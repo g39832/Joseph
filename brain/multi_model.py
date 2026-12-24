@@ -28,13 +28,20 @@ from configs.settings import settings
 
 logger = logging.getLogger(__name__)
 
-# Model tiers — update these based on what you have installed
+# Model tiers — update these based on what you have installed.
+# Discovery now matches FULL tags (qwen2.5:14b) against installed models,
+# falling back to family matching only when an exact tag is absent.
 MODEL_TIERS = {
-    "fast": ["llama3.2:3b", "qwen2.5:3b", "phi3:mini", "llama3.1"],
-    "smart": ["llama3.1", "qwen2.5:14b", "llama3.1:70b"],
-    "code": ["codellama", "deepseek-coder", "llama3.1"],
-    "vision": ["llava", "bakllava"],
+    "fast": ["qwen2.5:0.5b", "llama3:latest", "llama3.1:latest"],
+    "smart": ["qwen2.5:14b", "qwen3-coder:latest", "llama3.1:latest"],
+    "code": ["qwen2.5-coder:14b", "qwen2.5-coder:7b", "qwen3-coder:latest"],
+    "vision": [],
 }
+
+
+def _normalize_tag(name: str) -> str:
+    """Strip ':latest' so llama3.1:latest matches a bare llama3.1 tier entry."""
+    return name[:-7] if name.endswith(":latest") else name
 
 # Keywords that indicate code tasks
 CODE_KEYWORDS = {
@@ -88,27 +95,45 @@ class MultiModelRouter:
         self._discover_models()
 
     def _discover_models(self) -> None:
-        """Find which models are available in Ollama."""
+        """Find which models are available in Ollama.
+
+        Matches exact tags first (qwen2.5:14b), then falls back to a
+        base-name match (qwen2.5) choosing the smallest installed size
+        for the fast tier and the largest for smart/code.
+        """
         try:
             models_response = self._llm.client.list()
-            self._available_models = [
-                m.model.split(":")[0].lower()
-                for m in models_response.models
-            ]
-            logger.info(f"Available models: {self._available_models}")
+            installed = [_normalize_tag(m.model) for m in models_response.models]
+            installed_set = set(installed)
+            bases: dict[str, list[str]] = {}
+            for name in installed:
+                base = name.split(":")[0].lower()
+                bases.setdefault(base, []).append(name)
+            logger.info(f"Available models: {installed}")
 
-            # Find best available model for each tier
-            for tier, candidates in MODEL_TIERS.items():
+            def _size_rank(name: str) -> int:
+                """Estimate relative size to prefer small (fast) or large (smart/code)."""
+                try:
+                    tag = name.split(":")[-1]
+                    return int(float(tag.rstrip("b"))) if tag.rstrip("b").isdigit() else 10
+                except Exception:
+                    return 10
+
+            def _pick(candidates, prefer_small: bool):
+                for candidate in candidates:
+                    if candidate in installed_set:
+                        return candidate
+                # Fallback: base-name match
                 for candidate in candidates:
                     base = candidate.split(":")[0].lower()
-                    if base in self._available_models:
-                        if tier == "fast":
-                            self._active_fast = candidate
-                        elif tier == "smart":
-                            self._active_smart = candidate
-                        elif tier == "code":
-                            self._active_code = candidate
-                        break
+                    if base in bases:
+                        family = sorted(bases[base], key=_size_rank, reverse=not prefer_small)
+                        return family[0]
+                return None
+
+            self._active_fast = _pick(MODEL_TIERS["fast"], prefer_small=True)
+            self._active_smart = _pick(MODEL_TIERS["smart"], prefer_small=False)
+            self._active_code = _pick(MODEL_TIERS["code"], prefer_small=False)
 
             logger.info(
                 f"Model routing: fast={self._active_fast}, "
@@ -152,6 +177,15 @@ class MultiModelRouter:
 
         # Default to smart for safety
         return "default"
+
+    def set_tiers(self, fast: Optional[str] = None, smart: Optional[str] = None, code: Optional[str] = None) -> None:
+        """Allow callers to pin the active models for each tier (e.g. from config)."""
+        if fast:
+            self._active_fast = fast
+        if smart:
+            self._active_smart = smart
+        if code:
+            self._active_code = code
 
     def get_model_for_request(self, user_input: str) -> str:
         """

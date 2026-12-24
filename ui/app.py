@@ -43,13 +43,6 @@ import customtkinter as ctk
 import tkinter as tk
 
 from configs.settings import settings
-from hyper.bootstrap import (
-    enhance_response,
-    finalize_hyper_turn,
-    get_context_enhancement,
-    prepare_hyper_turn,
-    shutdown_hyper,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +116,12 @@ class JosephApp(ctk.CTk):
         cognitive_router=None,
         memory_relevance=None,
         smart_cache=None,
+        executive=None,
+        retrieval_engine=None,
+        retrieval_metrics=None,
+        jarvis_voice=None,
+        multi_model_router=None,
+        backup=None,
     ):
         super().__init__()
 
@@ -200,10 +199,27 @@ class JosephApp(ctk.CTk):
         self._multimodal_memory = multimodal_memory
         self._background_research = background_research
 
+        # Executive System: goal-driven proactive companion
+        self._executive = executive
+
+        # Phase B: JARVIS voice loop (always-on duplex voice)
+        self._jarvis_voice = jarvis_voice
+        if self._jarvis_voice and not self._voice:
+            # Surface voice turns + replies in the chat UI
+            self._jarvis_voice.on_text_display = lambda t: self._response_queue.put(("voice_input", t))
+            self._jarvis_voice.on_response = lambda r: self._response_queue.put(("voice_response", r))
+            self._voice = self._jarvis_voice
+            # Actual voice start happens in _init_voice (after UI is ready)
+            self._voice_enabled = False
+
         # Phase X: Cognitive Architecture
         self._cognitive_router = cognitive_router
         self._memory_relevance = memory_relevance
         self._smart_cache = smart_cache
+
+        # Phase 11: Retrieval Engine
+        self._retrieval_engine = retrieval_engine
+        self._retrieval_metrics = retrieval_metrics
 
         # Phase 8 services
         self._google = None
@@ -214,7 +230,8 @@ class JosephApp(ctk.CTk):
         self._notifications = None
         self._system_tray = None
         self._proactive_engine = None
-        self._multi_model_router = None
+        self._multi_model_router = multi_model_router
+        self._backup = backup
         self._plugin_system = None
         self._conversation_search = None
         self._hyper_turn_packet: dict = {}
@@ -492,6 +509,21 @@ class JosephApp(ctk.CTk):
             text_color=self.colors["text_dim"],
         )
         self._status_label.pack(side="right", padx=(0, 6))
+
+        # Mode label
+        current_mode = "JARVIS"
+        if self._executive:
+            try:
+                current_mode = self._executive.get_operating_mode().upper()
+            except Exception:
+                pass
+        self._mode_label = ctk.CTkLabel(
+            self._status_frame,
+            text=current_mode,
+            font=("Segoe UI", 10, "bold"),
+            text_color=self.colors["accent"],
+        )
+        self._mode_label.pack(side="right", padx=(0, 8))
 
         # Pulsing status dot
         self._status_dot = ctk.CTkLabel(
@@ -1620,6 +1652,14 @@ class JosephApp(ctk.CTk):
                 pass
         self._command_center_refresh_job = self.after(interval, self._refresh_command_center)
 
+    def _refresh_dashboard_tab(self):
+        """Refresh the executive dashboard if visible."""
+        if hasattr(self, "_executive_dashboard") and self._executive_dashboard:
+            try:
+                self._executive_dashboard.refresh()
+            except Exception:
+                pass
+
     def _refresh_command_center(self):
         """Refresh command-center tabs. Only heavy-refreshes the visible tab."""
         try:
@@ -1647,147 +1687,22 @@ class JosephApp(ctk.CTk):
             self._schedule_command_center_refresh()
 
     def _build_dashboard_tab(self, parent):
-        """Build the main dashboard tab."""
-        tab = ctk.CTkScrollableFrame(
-            parent,
-            fg_color=self.colors["bg"],
-            scrollbar_button_color=self.colors["scrollbar"],
-            scrollbar_button_hover_color=self.colors["border_light"],
+        """Build the main dashboard tab with Executive Dashboard."""
+        parent.grid_rowconfigure(0, weight=1)
+        parent.grid_columnconfigure(0, weight=1)
+        frame = ctk.CTkFrame(parent, fg_color="transparent")
+        frame.grid(row=0, column=0, sticky="nsew")
+        frame.grid_rowconfigure(0, weight=1)
+        frame.grid_columnconfigure(0, weight=1)
+        from ui.executive_dashboard import ExecutiveDashboard
+        self._executive_dashboard = ExecutiveDashboard(
+            frame, executive_agent=self._executive,
         )
-        tab.grid(row=0, column=0, sticky="nsew")
-        tab.grid_columnconfigure(0, weight=1)
-        self._dashboard_tab = tab
-        self._dashboard_boxes = {}
-
-        header = ctk.CTkFrame(tab, fg_color="transparent")
-        header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=4, pady=(4, 12))
-        header.grid_columnconfigure(0, weight=1)
-        ctk.CTkLabel(
-            header,
-            text="AI Command Center",
-            font=FONTS["title"],
-            text_color=self.colors["text"],
-        ).pack(side="left")
-        ctk.CTkButton(
-            header,
-            text="Open Browser Dashboard",
-            width=170,
-            height=28,
-            font=FONTS["sidebar"],
-            fg_color=self.colors["card"],
-            hover_color=self.colors["border_light"],
-            text_color=self.colors["text"],
-            corner_radius=5,
-            command=lambda: webbrowser.open(f"http://{settings.API_HOST}:{settings.API_PORT}/dashboard"),
-        ).pack(side="right")
-
-        cards = [
-            ("AI Status", "system"),
-            ("Intelligence Status", "agents"),
-            ("GPU Information", "gpu"),
-            ("Knowledge System", "knowledge"),
-        ]
-        for row, (title, key) in enumerate(cards, start=1):
-            card = ctk.CTkFrame(
-                tab,
-                fg_color=self.colors["panel"],
-                corner_radius=12,
-                border_width=1,
-                border_color=self.colors["border"],
-            )
-            card.grid(row=row, column=0, sticky="ew", padx=6, pady=6)
-            card.grid_columnconfigure(0, weight=1)
-            ctk.CTkLabel(
-                card,
-                text=title,
-                font=FONTS["name"],
-                text_color=self.colors["accent"],
-            ).pack(anchor="w", padx=12, pady=(10, 6))
-            box = ctk.CTkTextbox(
-                card,
-                height=140,
-                font=FONTS["body_sm"],
-                fg_color=self.colors["input_bg"],
-                text_color=self.colors["text"],
-                border_color=self.colors["border"],
-                border_width=1,
-                corner_radius=8,
-                wrap="word",
-            )
-            box.pack(fill="both", expand=True, padx=12, pady=(0, 12))
-            box.insert("end", "Loading...")
-            box.configure(state="disabled")
-            self._dashboard_boxes[key] = box
-
-        self._refresh_dashboard_tab()
-
-    def _refresh_dashboard_tab(self):
-        """Refresh dashboard cards from live hyper data."""
-        if not hasattr(self, "_dashboard_boxes"):
-            return
-        data = {}
-        hyper = self._active_hyper_engine()
-        if hyper and hasattr(hyper, "get_dashboard_data"):
-            try:
-                data = hyper.get_dashboard_data()
-            except Exception:
-                data = {}
-
-        system = data.get("system") or {}
-        perf = data.get("performance") or {}
-        agents = data.get("agent_activity") or {}
-        memory = data.get("memory") or {}
-        research = data.get("research") or {}
-        gpu = data.get("gpu") or {}
-
-        self._set_textbox_content(
-            self._dashboard_boxes.get("system"),
-            "\n".join(
-                [
-                    f"Hyper Layer: {'Enabled' if system.get('hyper_enabled') else 'Disabled'}",
-                    f"Model: {system.get('model', settings.OLLAMA_MODEL)}",
-                    f"Session: {system.get('session_id', getattr(self.memory, 'session_id', '—'))}",
-                    f"Uptime: {round(float(system.get('uptime_seconds', 0) or 0), 1)} sec",
-                    f"Running: {system.get('running', False)}",
-                    f"Initialized: {system.get('initialized', False)}",
-                ]
-            ),
-        )
-        self._set_textbox_content(
-            self._dashboard_boxes.get("agents"),
-            "\n".join(
-                [
-                    f"Active agents: {', '.join(agents.get('active_agents') or []) or 'None'}",
-                    f"Decision trace count: {len(agents.get('decisions') or [])}",
-                    f"Execution durations: {agents.get('execution_times') or []}",
-                    f"Task queue depth: {len(agents.get('task_queue') or [])}",
-                ]
-            ),
-        )
-        self._set_textbox_content(
-            self._dashboard_boxes.get("gpu"),
-            "\n".join(
-                [
-                    f"Backend: {(gpu or {}).get('backend', 'cpu')}",
-                    f"GPU: {(gpu or {}).get('device_name', 'Unavailable')}",
-                    f"VRAM: {(gpu or {}).get('vram_used_mb', 0)} / {(gpu or {}).get('vram_total_mb', 0)} MB",
-                    f"Load: {(gpu or {}).get('gpu_usage', 0)}%",
-                    f"Temperature: {(gpu or {}).get('temperature_c', 'N/A')}",
-                ]
-            ),
-        )
-        self._set_textbox_content(
-            self._dashboard_boxes.get("knowledge"),
-            "\n".join(
-                [
-                    f"Memory count: {(memory.get('stats') or {}).get('long_term_memories', memory.get('vector_cache_entries', 0))}",
-                    f"Vector entries: {memory.get('vector_cache_entries', 0)}",
-                    f"Graph nodes: {(memory.get('knowledge_graph') or {}).get('nodes', 0)}",
-                    f"Graph edges: {(memory.get('knowledge_graph') or {}).get('edges', 0)}",
-                    f"Recent research sources: {len((research.get('source_rankings') or []))}",
-                ]
-            ),
-        )
+        self._executive_dashboard.grid(row=0, column=0, sticky="nsew")
+        try:
+            self._executive_dashboard.refresh()
+        except Exception:
+            pass
 
     def _build_diagnostics_tab(self, parent):
         """Build the diagnostics tab."""
@@ -2618,6 +2533,9 @@ class JosephApp(ctk.CTk):
         self._setting_vars = {}
 
         sections = [
+            ("Operating Mode", [
+                ("operating_mode", "Mode", "JARVIS", self._on_operating_mode_change),
+            ]),
             ("AI Settings", [
                 ("hyper_enabled", "Enable Hyper Layer", bool(self._active_hyper_engine()), self._on_toggle_hyper),
                 ("research_sources", "Research Sources", self._ui_settings.get("research_sources", 3), self._on_research_sources_change),
@@ -2663,6 +2581,8 @@ class JosephApp(ctk.CTk):
                     var = tk.StringVar(value=str(value))
                     if key == "theme_mode":
                         widget = ctk.CTkComboBox(card, values=["dark", "light", "system"], variable=var, command=lambda v, k=key, h=handler: h(k, v))
+                    elif key == "operating_mode":
+                        widget = ctk.CTkComboBox(card, values=["assistant", "executive", "jarvis"], variable=var, command=lambda v, k=key, h=handler: h(k, v))
                     else:
                         widget = ctk.CTkComboBox(card, values=["compact", "comfortable", "spacious"], variable=var, command=lambda v, k=key, h=handler: h(k, v))
                 widget.grid(row=inner_row, column=1, sticky="ew", padx=12, pady=6)
@@ -2701,8 +2621,33 @@ class JosephApp(ctk.CTk):
                 self._setting_vars["font_size"].set(str(self._font_scale))
             if "voice_enabled" in self._setting_vars:
                 self._setting_vars["voice_enabled"].set(bool(self._voice_enabled))
+            if "operating_mode" in self._setting_vars:
+                mode = "jarvis"
+                if self._executive:
+                    try:
+                        mode = self._executive.get_operating_mode()
+                    except Exception:
+                        pass
+                self._setting_vars["operating_mode"].set(mode.upper())
         except Exception:
             pass
+
+    def _on_operating_mode_change(self, key: str, value):
+        mode = value.lower().strip()
+        if self._executive:
+            result = self._executive.set_mode(mode)
+            if result.get("success"):
+                self._mode_label.configure(text=result["current_mode"].upper())
+                self._add_system_message(
+                    f"Operating mode changed to {result['current_mode'].upper()}",
+                    self.colors["success"],
+                )
+                self._refresh_dashboard_tab()
+            else:
+                self._add_system_message(
+                    f"Invalid mode: {mode}. Available: assistant, executive, jarvis",
+                    self.colors["error"],
+                )
 
     def _on_toggle_hyper(self, key: str, value):
         self._ui_settings[key] = bool(value)
@@ -3179,10 +3124,30 @@ class JosephApp(ctk.CTk):
             self._update_sidebar()
             self._scroll_to_bottom()
 
+        elif cmd == "mode" and arg:
+            if self._executive:
+                result = self._executive.set_mode(arg)
+                if result.get("success"):
+                    mode = result["current_mode"].upper()
+                    self._mode_label.configure(text=mode)
+                    self._add_system_message(f"Switched to {mode} mode", self.colors["success"])
+                    self._refresh_dashboard_tab()
+                else:
+                    self._add_system_message(f"Invalid mode: {arg}", self.colors["error"])
+            self._scroll_to_bottom()
+
+        elif cmd == "mode":
+            if self._executive:
+                current = self._executive.get_operating_mode()
+                self._add_system_message(f"Current mode: {current.upper()}  |  Available: assistant, executive, jarvis", self.colors["accent"])
+            self._scroll_to_bottom()
+
         elif cmd == "help":
             help_text = (
                 "Commands: /clear  /memory  /facts  /remember <text>\n"
-                "          /reminders  /tasks  /notes  /quit\n"
+                "          /reminders  /tasks  /notes  /mode [mode]\n"
+                "          /quit\n"
+                "Modes: assistant, executive, jarvis\n"
                 "Or just type normally to chat. Press F2 for voice."
             )
             self._add_system_message(help_text, self.colors["accent"])
@@ -3285,13 +3250,7 @@ class JosephApp(ctk.CTk):
                 self._hyper_turn_packet = None
             else:
                 memory_context = self.memory.get_context_for_llm(query=user_text)
-                self._hyper_turn_packet = prepare_hyper_turn(active_hyper, user_text, memory=self.memory)
-                if self._hyper_turn_packet and self._hyper_turn_packet.get("system_context"):
-                    memory_context = (
-                        f"{memory_context}\n\n{self._hyper_turn_packet['system_context']}"
-                        if memory_context
-                        else self._hyper_turn_packet["system_context"]
-                    )
+                self._hyper_turn_packet = None
                 companion_ctx = self.memory.get_companion_context()
                 if companion_ctx:
                     memory_context = companion_ctx + "\n\n" + memory_context
@@ -3340,9 +3299,7 @@ class JosephApp(ctk.CTk):
                     ).start()
                 return
 
-            extra_context = get_context_enhancement(active_hyper, user_text)
-            if extra_context:
-                memory_context = f"{memory_context}\n\n{extra_context}" if memory_context else extra_context
+            extra_context = None
 
             # Phase X: Inject cognitive depth/path instructions
             if _cognitive_decision and self._cognitive_router:
@@ -3391,6 +3348,13 @@ class JosephApp(ctk.CTk):
                         style = self._personality_learning.get_style_modifier()
                         if style:
                             system_prompt += f"\n\nLearned preferences: {style}"
+                    if self._phase6_router:
+                        try:
+                            enrichment = self._phase6_router.get_prompt_enrichment(user_text)
+                            if enrichment:
+                                system_prompt += f"\n\n{enrichment}"
+                        except Exception:
+                            pass
                     _sc.set_prompt(str(_cache_key), system_prompt)
             else:
                 _cache_key = (memory_context, personality_modifier)
@@ -3405,6 +3369,13 @@ class JosephApp(ctk.CTk):
                         style = self._personality_learning.get_style_modifier()
                         if style:
                             system_prompt += f"\n\nLearned preferences: {style}"
+                    if self._phase6_router:
+                        try:
+                            enrichment = self._phase6_router.get_prompt_enrichment(user_text)
+                            if enrichment:
+                                system_prompt += f"\n\n{enrichment}"
+                        except Exception:
+                            pass
                     self._sp_cache = system_prompt
                     self._sp_cache_key = _cache_key
                 else:
@@ -3490,26 +3461,7 @@ class JosephApp(ctk.CTk):
                 except Exception:
                     pass
 
-            if active_hyper and full_response:
-                try:
-                    enhanced = enhance_response(
-                        active_hyper,
-                        user_text,
-                        full_response,
-                        context={"mode": "ui"},
-                    )
-                    if enhanced:
-                        full_response = enhanced
-                except Exception:
-                    pass
-
-            finalize_hyper_turn(
-                active_hyper,
-                user_text,
-                full_response,
-                elapsed_seconds=time.perf_counter() - turn_started,
-                memory=self.memory,
-            )
+            # Hyper layer removed — consolidated into Executive System
 
             # Phase X: Continuity and consolidation recording
             if self._continuity_engine and full_response:
@@ -3799,12 +3751,6 @@ class JosephApp(ctk.CTk):
                 from brain.personality import PersonalityEngine
                 self._pe_cache = PersonalityEngine()
             formatted = self._pe_cache.format_response(self._current_response)
-            formatted = enhance_response(
-                self._active_hyper_engine(),
-                "",
-                formatted,
-                context={"mode": "ui"},
-            )
             self.memory.add_assistant_message(formatted)
 
             # Background fact extraction
@@ -4012,7 +3958,7 @@ class JosephApp(ctk.CTk):
         self._cmd_search(query)
 
     def _cmd_search(self, query: str = "") -> None:
-        """Search all conversations and memories."""
+        """Search all conversations, memories, and JOSEPH subsystems."""
         if not query:
             self._add_system_message(
                 "Usage: /search <query>  or  type 'search my conversations for X'",
@@ -4021,7 +3967,18 @@ class JosephApp(ctk.CTk):
             self._scroll_to_bottom()
             return
 
-        if self._conversation_search:
+        if self._retrieval_engine:
+            results = self._retrieval_engine.search_personal(query)
+            text = self._retrieval_engine.format_results(results)
+            if self._retrieval_metrics:
+                self._retrieval_metrics.log_query(
+                    query_type="keyword", hit=len(results) > 0,
+                    result_count=len(results),
+                    avg_relevance=sum(r.relevance_score for r in results) / max(len(results), 1) if results else 0.0,
+                    response_time=0.0, source="ui_search",
+                    query_text=query,
+                )
+        elif self._conversation_search:
             results = self._conversation_search.search(query)
             text = self._conversation_search.format_results(results)
         else:
@@ -4124,6 +4081,29 @@ class JosephApp(ctk.CTk):
     def _init_voice(self) -> None:
         """Initialize the voice system after the UI is ready."""
         try:
+            # Phase B: reuse the shared JARVIS voice loop if voice is enabled.
+            if self._jarvis_voice and settings.VOICE_ENABLED:
+                started = self._jarvis_voice.start(push_to_talk=False)
+                if started:
+                    self._voice = self._jarvis_voice
+                    self._voice_enabled = True
+                    self._voice_btn.configure(
+                        text_color=self.colors["success"],
+                        fg_color=self.colors["card"],
+                    )
+                    self._voice_state_label.configure(
+                        text=f"Say '{settings.WAKE_WORD}'...",
+                        text_color=self.colors["text_dim"],
+                    )
+                    logger.info("JARVIS voice loop started from UI")
+                    return
+                else:
+                    self._voice_state_label.configure(
+                        text="Voice unavailable - text only",
+                        text_color=self.colors["text_dim"],
+                    )
+                    return
+
             from voice.voice_controller import VoiceController, VoiceState
 
             self._voice = VoiceController(
@@ -4405,8 +4385,9 @@ class JosephApp(ctk.CTk):
             )
             self._proactive_engine.start()
 
-            # Multi-model router
-            self._multi_model_router = MultiModelRouter(llm_interface=self.llm)
+            # Multi-model router (only if not injected from main.py)
+            if not self._multi_model_router:
+                self._multi_model_router = MultiModelRouter(llm_interface=self.llm)
 
             # Plugin system
             self._plugin_system = PluginSystem()
@@ -4482,44 +4463,6 @@ class JosephApp(ctk.CTk):
             self.colors["thinking"],
         ))
         self.after(0, self._scroll_to_bottom)
-        """
-        Initialize the voice system after the UI is ready.
-        Runs 1 second after startup so the window appears first.
-        """
-        try:
-            from voice.voice_controller import VoiceController, VoiceState
-
-            self._voice = VoiceController(
-                on_text_callback=self._handle_voice_text,
-                on_state_change=self._on_voice_state_change,
-            )
-
-            # Start with wake word detection
-            started = self._voice.start(push_to_talk=False)
-
-            if started:
-                self._voice_enabled = True
-                self._voice_btn.configure(
-                    text_color=self.colors["success"],
-                    fg_color=self.colors["card"],
-                )
-                self._voice_state_label.configure(
-                    text=f"Listening for '{settings.WAKE_WORD}'...",
-                    text_color=self.colors["text_dim"],
-                )
-                logger.info("Voice system started from UI")
-            else:
-                self._voice_state_label.configure(
-                    text="Voice unavailable - text only",
-                    text_color=self.colors["text_dim"],
-                )
-
-        except Exception as e:
-            logger.warning(f"Voice init failed: {e}")
-            self._voice_state_label.configure(
-                text="Voice unavailable",
-                text_color=self.colors["text_dim"],
-            )
 
     def _toggle_voice(self) -> None:
         """Toggle push-to-talk listening."""
@@ -4573,17 +4516,6 @@ class JosephApp(ctk.CTk):
             from brain.prompts import get_system_prompt
 
             memory_context = self.memory.get_context_for_llm(query=text)
-            active_hyper = self._active_hyper_engine()
-            hyper_packet = prepare_hyper_turn(active_hyper, text, memory=self.memory)
-            if hyper_packet.get("system_context"):
-                memory_context = (
-                    f"{memory_context}\n\n{hyper_packet['system_context']}"
-                    if memory_context
-                    else hyper_packet["system_context"]
-                )
-            extra_context = get_context_enhancement(active_hyper, text)
-            if extra_context:
-                memory_context = f"{memory_context}\n\n{extra_context}" if memory_context else extra_context
             system_prompt = get_system_prompt(
                 user_name=settings.USER_NAME,
                 memory_context=memory_context,
@@ -4628,20 +4560,7 @@ class JosephApp(ctk.CTk):
                     from brain.personality import PersonalityEngine
                     self._pe_cache = PersonalityEngine()
                 formatted = self._pe_cache.format_response(full_response)
-                formatted = enhance_response(
-                    active_hyper,
-                    text,
-                    formatted,
-                    context={"mode": "voice"},
-                )
                 self.memory.add_assistant_message(formatted)
-                finalize_hyper_turn(
-                    active_hyper,
-                    text,
-                    formatted,
-                    elapsed_seconds=time.perf_counter() - start_time,
-                    memory=self.memory,
-                )
                 self._response_queue.put(("voice_response", formatted))
                 return formatted
 
@@ -4761,7 +4680,11 @@ class JosephApp(ctk.CTk):
                 scheduler=self._scheduler,
                 google=self._google,
                 tool_dispatcher=self._tool_dispatcher,
-                hyper=self._active_hyper_engine(),
+                executive=self._executive,
+                jarvis_voice=self._jarvis_voice,
+                router=self._phase6_router,
+                multi_model_router=self._multi_model_router,
+                backup=self._backup,
             )
 
             config = uvicorn.Config(
@@ -4782,6 +4705,21 @@ class JosephApp(ctk.CTk):
             logger.info(
                 f"API server started at http://{settings.API_HOST}:{settings.API_PORT}"
             )
+
+            # Crash resilience: monitor the server thread and auto-restart
+            # if it dies unexpectedly (production hardening).
+            def _api_watchdog():
+                while True:
+                    time.sleep(10)
+                    if not self._api_server_thread or not self._api_server_thread.is_alive():
+                        logger.warning("API server thread died — attempting restart")
+                        try:
+                            self.after(0, self._start_api_server)
+                        except Exception as e:
+                            logger.warning(f"API server restart failed: {e}")
+                        return
+
+            threading.Thread(target=_api_watchdog, daemon=True, name="API-Watchdog").start()
 
         except Exception as e:
             logger.warning(f"API server failed to start: {e}")
@@ -4841,5 +4779,4 @@ class JosephApp(ctk.CTk):
                 self.after_cancel(self._command_center_refresh_job)
         except Exception:
             pass
-        shutdown_hyper(self._hyper)
         self.destroy()

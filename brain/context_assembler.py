@@ -39,6 +39,7 @@ class UnifiedContext:
         continuity_context: str = "",
         consolidation_context: str = "",
         insight_context: str = "",
+        ambient_context: str = "",
         sources: Optional[list[dict]] = None,
     ):
         self.memory_context = memory_context
@@ -49,6 +50,7 @@ class UnifiedContext:
         self.continuity_context = continuity_context
         self.consolidation_context = consolidation_context
         self.insight_context = insight_context
+        self.ambient_context = ambient_context
         self.sources = sources or []
 
     def assemble(self, max_chars: int = DEFAULT_MAX_CONTEXT_CHARS) -> str:
@@ -56,6 +58,7 @@ class UnifiedContext:
         budget = max_chars
 
         priority_ordered = [
+            ("ambient", self.ambient_context),
             ("continuity", self.continuity_context),
             ("consolidation", self.consolidation_context),
             ("research", self.research_context),
@@ -78,6 +81,9 @@ class UnifiedContext:
                     "insight": "## Insights",
                 }.get(section_type, "")
                 formatted = f"{header}\n{section_content}" if header else section_content
+
+            if section_type == "ambient":
+                formatted = section_content
 
             if section_type == "memory":
                 formatted = section_content
@@ -154,8 +160,8 @@ class ContextAssembler:
     def _lazy_graph(self):
         if self._graph is None:
             try:
-                from hyper.knowledge_graph import KnowledgeGraph
-                self._graph = KnowledgeGraph()
+                from brain.conversation_graph import conversation_graph
+                self._graph = conversation_graph
             except Exception as e:
                 logger.debug(f"KnowledgeGraph unavailable: {e}")
         return self._graph
@@ -229,13 +235,11 @@ class ContextAssembler:
                 logger.debug(f"Memory context error: {e}")
 
             try:
-                from hyper.bootstrap import get_context_enhancement
-                extra = get_context_enhancement(self.hyper_engine, user_input)
-                if extra:
-                    ctx.memory_context = (
-                        f"{ctx.memory_context}\n\n{extra}" if ctx.memory_context else extra
-                    )
-                    sources.append({"type": "hyper", "length": len(extra)})
+                from brain.ambient_context import get_ambient_context
+                ambient = get_ambient_context()
+                if ambient:
+                    ctx.ambient_context = ambient
+                    sources.append({"type": "ambient", "length": len(ambient)})
             except Exception:
                 pass
 

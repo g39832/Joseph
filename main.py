@@ -7,17 +7,17 @@ Run modes:
     python main.py          → Desktop GUI (default)
     python main.py --cli    → Terminal CLI interface
 
-Phase 1 features:
-  - Modern dark gray desktop UI
-  - Terminal CLI fallback
-  - Streaming LLM responses
-  - Short + long-term memory
-  - ChromaDB semantic search
-  - Personality system
+Phase 7: JARVIS Experience Refactor
+  - Operating modes: Assistant, Executive, JARVIS (default)
+  - Observation Engine replaces recommendation spam
+  - Notification levels: Silent, Suggestion, Important, Critical
+  - Consolidated 4-tab dashboard
+  - Executive settings for proactive/notification/autonomous levels
 """
 
 import logging
 import sys
+import threading
 import time
 
 # ------------------------------------------------------------------ #
@@ -36,15 +36,8 @@ from brain.personality import PersonalityEngine
 from brain.prompts import get_system_prompt
 from configs.settings import settings
 from memory.memory_manager import MemoryManager
-from hyper.bootstrap import (
-    create_hyper_engine,
-    finalize_hyper_turn,
-    enhance_response,
-    get_context_enhancement,
-    prepare_hyper_turn,
-    shutdown_hyper,
-)
 from brain.orchestrator import create_router
+from executive.executive_agent import ExecutiveAgent
 
 # Phase 7: advanced capability engines
 from brain.activity_tracker import ActivityTracker
@@ -72,6 +65,10 @@ from brain.cognitive_router import CognitiveRouter, CognitivePath, quality_check
 from brain.memory_relevance import MemoryRelevanceEngine
 from brain.smart_cache import SmartCache
 
+# Phase 11: Retrieval Engine
+from brain.retrieval_engine import RetrievalEngine
+from brain.retrieval_metrics import RetrievalMetrics
+
 # Phase 9: Vision, Document Intelligence, Computer Awareness
 from brain.document_intelligence import DocumentIntelligence
 from brain.vision_engine import VisionEngine
@@ -82,12 +79,21 @@ from brain.diagram_analyzer import DiagramAnalyzer
 from brain.multimodal_memory import MultimodalMemory
 from brain.background_research import BackgroundResearch
 
+# Phase B/C: JARVIS upgrade — voice loop + ambient awareness
+from brain.jarvis_voice import JarvisVoiceLoop
+from brain.ambient_context import register_providers as register_ambient_providers
+
+# Production hardening: automated data backups + integrity checks
+from brain.data_backup import DataBackup
+
+# Phase 2 accuracy: task-routed model selection (fast vs smart vs code)
+from brain.multi_model import MultiModelRouter
+
 
 def run_gui(
     llm: LLMInterface,
     memory: MemoryManager,
     personality: PersonalityEngine,
-    hyper_engine=None,
     router=None,
     activity_tracker=None,
     project_awareness=None,
@@ -117,6 +123,12 @@ def run_gui(
     cognitive_router=None,
     memory_relevance=None,
     smart_cache=None,
+    executive=None,
+    retrieval_engine=None,
+    retrieval_metrics=None,
+    jarvis_voice=None,
+    multi_model_router=None,
+    backup=None,
 ):
     """Launch the desktop GUI."""
     try:
@@ -125,8 +137,9 @@ def run_gui(
             llm=llm,
             memory=memory,
             personality=personality,
-            hyper_engine=hyper_engine,
             router=router,
+            multi_model_router=multi_model_router,
+            backup=backup,
             activity_tracker=activity_tracker,
             project_awareness=project_awareness,
             insight_engine=insight_engine,
@@ -151,6 +164,8 @@ def run_gui(
             code_vision=code_vision,
             diagram_analyzer=diagram_analyzer,
             multimodal_memory=multimodal_memory,
+            executive=executive,
+            jarvis_voice=jarvis_voice,
         )
         app.mainloop()
     except ImportError as e:
@@ -159,7 +174,6 @@ def run_gui(
         print("Falling back to CLI. Run with --cli to skip this message.\n")
         run_cli(
             llm, memory, personality,
-            hyper_engine=hyper_engine,
             continuity_engine=continuity_engine,
             consolidation_engine=consolidation_engine,
         )
@@ -168,12 +182,13 @@ def run_cli(
     llm: LLMInterface,
     memory: MemoryManager,
     personality: PersonalityEngine,
-    hyper_engine=None,
     continuity_engine=None,
     consolidation_engine=None,
     cognitive_router=None,
     memory_relevance=None,
     smart_cache=None,
+    retrieval_engine=None,
+    retrieval_metrics=None,
 ):
     """Launch the terminal CLI interface with cognitive routing."""
     from ui.cli_interface import CLIInterface
@@ -182,8 +197,6 @@ def run_cli(
     memory.start_session()
     if continuity_engine:
         continuity_engine.record_session_start()
-    if hyper_engine and hasattr(hyper_engine, "set_session_context"):
-        hyper_engine.set_session_context(memory.session_id)
 
     cli.show_welcome(memory_status=memory.format_status())
     cli.show_joseph_response(personality.get_greeting())
@@ -262,18 +275,6 @@ def run_cli(
                 if smart_cache:
                     smart_cache.set_memory(_cache_key, memory_context, ttl=120)
 
-            extra_context = get_context_enhancement(hyper_engine, user_input)
-            if extra_context:
-                memory_context = f"{memory_context}\n\n{extra_context}" if memory_context else extra_context
-
-            hyper_packet = prepare_hyper_turn(hyper_engine, user_input, memory=memory)
-            if hyper_packet.get("system_context"):
-                memory_context = (
-                    f"{memory_context}\n\n{hyper_packet['system_context']}"
-                    if memory_context
-                    else hyper_packet["system_context"]
-                )
-
             depth_instruction = cognitive_router.get_depth_instruction(decision) if cognitive_router else ""
             path_instruction = cognitive_router.get_path_instruction(decision) if cognitive_router else ""
             if depth_instruction or path_instruction:
@@ -301,8 +302,6 @@ def run_cli(
 
             cli.end_joseph_response()
             final_response = personality.format_response(full_response)
-            final_response = enhance_response(hyper_engine, user_input, final_response, context={"mode": "cli"})
-
             final_response = quality_check(final_response, user_input)
 
             memory.add_assistant_message(final_response)
@@ -311,14 +310,6 @@ def run_cli(
             if decision is not None:
                 decision.latency.total_ms = latency_ms
                 decision.latency.llm_ms = latency_ms * 0.7
-
-            finalize_hyper_turn(
-                hyper_engine,
-                user_input,
-                final_response,
-                elapsed_seconds=latency_ms / 1000,
-                memory=memory,
-            )
 
             try:
                 memory.extract_and_save_facts(user_input, llm)
@@ -366,8 +357,6 @@ def run_cli(
         except Exception:
             pass
 
-    shutdown_hyper(hyper_engine)
-
     from ui.cli_interface import CLIInterface
     CLIInterface().show_goodbye()
 
@@ -375,7 +364,7 @@ def run_cli(
 def main():
     """Main startup sequence."""
     logger.info("=" * 60)
-    logger.info(f"Starting {settings.JOSEPH_NAME} v1.0 — Phase 1")
+    logger.info(f"Starting {settings.JOSEPH_NAME} v1.0 — Phase 7")
     logger.info("=" * 60)
 
     settings.ensure_directories()
@@ -387,7 +376,26 @@ def main():
     llm = LLMInterface()
     memory = MemoryManager()
     personality = PersonalityEngine()
-    hyper_engine = create_hyper_engine(llm=llm, memory=memory, personality=personality)
+
+    # Executive System: goal-driven proactive companion
+    executive = ExecutiveAgent(heartbeat_interval=300)
+    if hasattr(settings, 'OPERATING_MODE') and settings.OPERATING_MODE:
+        executive.set_mode(settings.OPERATING_MODE)
+    executive.start()
+    logger.info(f"Executive Agent: heartbeat started (mode={executive.get_operating_mode()})")
+
+    # Crash resilience: watchdog restarts the executive heartbeat if it dies
+    def _executive_watchdog():
+        while True:
+            time.sleep(30)
+            try:
+                if not executive._thread or not executive._thread.is_alive():
+                    logger.warning("Executive heartbeat thread died — restarting")
+                    executive.start()
+            except Exception as e:
+                logger.warning(f"Executive watchdog error: {e}")
+
+    threading.Thread(target=_executive_watchdog, daemon=True, name="executive-watchdog").start()
 
     # Phase X: Cognitive Architecture (initialized early so all subsystems can use it)
     cognitive_router = CognitiveRouter()
@@ -396,7 +404,7 @@ def main():
     logger.info("Phase X: Cognitive architecture initialized")
 
     # Phase 6: assistant router (orchestration layer)
-    router = create_router(llm=llm, memory=memory, hyper_engine=hyper_engine,
+    router = create_router(llm=llm, memory=memory,
                           memory_relevance=memory_relevance, smart_cache=smart_cache)
     logger.info("Phase 6: AssistantRouter created")
 
@@ -478,6 +486,71 @@ def main():
     )
     logger.info("Phase 9: Vision/Document engines initialized")
 
+    # Phase 11: Retrieval Engine — unified search across all JOSEPH knowledge
+    retrieval_metrics = RetrievalMetrics()
+    retrieval_engine = RetrievalEngine(
+        memory=memory,
+        chroma_store=getattr(memory, 'chroma', None),
+        goal_engine=executive.goal_engine,
+        college_mode=executive.college_mode,
+        knowledge_vault=executive.knowledge_vault,
+        knowledge_graph=executive.knowledge_graph,
+        research_workspace=research_workspace,
+        notes_manager=getattr(executive, 'notes_manager', None),
+        project_awareness=project_awareness,
+        study_guide_engine=executive.study_guide_engine,
+        workspace_recovery=executive.workspace_recovery,
+        material_ingestion=executive.material_ingestion,
+        continuous_learning=executive.continuous_learning,
+    )
+    executive._retrieval_engine = retrieval_engine
+    executive._retrieval_metrics = retrieval_metrics
+    router.set_retrieval_engine(retrieval_engine, retrieval_metrics)
+    router.set_executive(executive)
+    logger.info("Phase 11: Retrieval Engine initialized")
+
+    # Phase 2 accuracy: task-routed model selection
+    multi_model_router = MultiModelRouter(llm_interface=llm)
+    logger.info(f"Phase 2: Multi-model routing active: {multi_model_router}")
+
+    # Phase B/C: JARVIS voice loop + ambient awareness providers
+    jarvis_voice = JarvisVoiceLoop(
+        llm=llm,
+        memory=memory,
+        personality=personality,
+        router=router,
+    )
+    from brain.clipboard_monitor import clipboard_monitor
+
+    def _ambient_clipboard() -> str:
+        try:
+            item = clipboard_monitor.get_last()
+            return item.content if item else ""
+        except Exception:
+            return ""
+
+    register_ambient_providers(
+        active_window=lambda: (screen_awareness.get_active_window_info() if screen_awareness else {}),
+        clipboard=_ambient_clipboard,
+        focus=lambda: (executive.focus_engine.get_statistics() if executive else {}),
+    )
+    logger.info("Phase B/C: JARVIS voice loop + ambient awareness initialized")
+
+    # Production: data integrity pre-start check + scheduled backups
+    backup = None
+    if settings.BACKUP_ENABLED:
+        backup = DataBackup()
+        report = backup.pre_start_check()
+        if report.get("restored"):
+            logger.warning(f"Data recovery: restored {report['restored']} from backup")
+        elif report.get("status") != "ok":
+            logger.warning(f"Data integrity degraded: {report.get('problems')}")
+        backup.start_scheduler(
+            interval_hours=settings.BACKUP_INTERVAL_HOURS,
+            keep=settings.BACKUP_KEEP,
+        )
+        logger.info("Production backup system started")
+
     # Health check
     if use_cli:
         from ui.cli_interface import CLIInterface
@@ -511,21 +584,28 @@ def main():
                 print(f"ERROR: Cannot connect to Ollama. Run: ollama pull {settings.OLLAMA_MODEL}")
             sys.exit(1)
 
+    # Generate startup briefing
+    try:
+        briefing = executive.generate_briefing()
+        logger.info(f"Daily Briefing:\n{briefing[:500]}")
+    except Exception as e:
+        logger.debug(f"Briefing generation skipped: {e}")
+
     # Launch
     if use_cli:
         run_cli(
             llm, memory, personality,
-            hyper_engine=hyper_engine,
             continuity_engine=continuity_engine,
             consolidation_engine=consolidation_engine,
             cognitive_router=cognitive_router,
             memory_relevance=memory_relevance,
             smart_cache=smart_cache,
+            retrieval_engine=retrieval_engine,
+            retrieval_metrics=retrieval_metrics,
         )
     else:
         run_gui(
             llm, memory, personality,
-            hyper_engine=hyper_engine,
             router=router,
             activity_tracker=activity_tracker,
             project_awareness=project_awareness,
@@ -555,9 +635,15 @@ def main():
             cognitive_router=cognitive_router,
             memory_relevance=memory_relevance,
             smart_cache=smart_cache,
+            executive=executive,
+            retrieval_engine=retrieval_engine,
+            retrieval_metrics=retrieval_metrics,
+            jarvis_voice=jarvis_voice,
+            multi_model_router=multi_model_router,
+            backup=backup,
         )
 
-    shutdown_hyper(hyper_engine)
+    executive.stop()
     logger.info(f"{settings.JOSEPH_NAME} shutdown complete.")
 
 
