@@ -104,7 +104,7 @@ pip install -r requirements.txt
 
 ### Step 6 — Configure Your Settings
 
-Open `.env` and update:
+Copy `.env.example` to a new file named `.env`, then update:
 ```
 USER_NAME=YourName        # Your name (Joseph will use this)
 OLLAMA_MODEL=llama3       # Or qwen2.5 if you prefer
